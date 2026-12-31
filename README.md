@@ -1,5 +1,5 @@
 # nba-p014-data
-
+![NBA P-014 Dashboard](./nba_p014_dashboard.png)
 NBA P-014 daily pure-statistics prediction reports, calibration dashboards, and a mobile live-tracking interface (**stats-only mode, no automated live trading, historical balance frozen at `$972.57`**).
 
 ## Quick Links
