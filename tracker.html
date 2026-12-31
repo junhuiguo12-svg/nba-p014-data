@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v2.19 -->
+<!-- VERSION: v2.20 -->
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
@@ -389,9 +389,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.19</span></h1>
+      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.20</span></h1>
       <div class="sub" id="subtitle">正在连接 GitHub 与 ESPN 实时数据…</div>
-      <div class="ver-meta" id="appVersionMeta">版本 v2.19 · 更新于 2026-12-31 14:15 CST</div>
+      <div class="ver-meta" id="appVersionMeta">版本 v2.20 · 更新于 2026-12-31 16:01 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">一键更新</button>
   </div>
@@ -744,29 +744,41 @@
         adjNotes.push("极端缺核标记");
       }
 
-      // 2. 如果比赛进行中，按新中心与新半宽做盘中动态收窄
+      // 2. 如果比赛进行中，按「回合数 Pace 与 得分效率 Efficiency 分离回归」动态定价
       if (live && live.state === "in") {
         const elapsed = 1 - live.remFrac;
-        const paceWeight = Math.min(0.65, elapsed * 0.85);
-        let paceRate = elapsed > 0.06 ? (live.total / elapsed) : baseCenter;
+        let blendedRate = baseCenter;
+        let usedSplitPaceEff = false;
         if (elapsed > 0.08 && live.livePoss >= 20) {
-          const possPer48 = live.livePoss / elapsed;
-          const ptsPerPoss = live.total / live.livePoss;
-          paceRate = Math.max(175, Math.min(275, possPer48 * ptsPerPoss));
-          adjNotes.push(`真实回合${Math.round(possPer48)}`);
+          const prePace = (p.pace10 != null && p.pace10 > 80) ? p.pace10 : 99.0;
+          const preEff = baseCenter / prePace;
+          const livePace = Math.max(86, Math.min(116, live.livePoss / elapsed));
+          const liveEff = Math.max(1.5, Math.min(3.0, live.total / live.livePoss));
+          // 回合数收敛快，投篮效率方差大需大幅向赛前预期回归
+          const wPace = Math.min(0.70, elapsed * 1.1);
+          const wEff = Math.min(0.45, Math.pow(elapsed, 1.35) * 0.55);
+          const blendedPace = wPace * livePace + (1 - wPace) * prePace;
+          const blendedEff = wEff * liveEff + (1 - wEff) * preEff;
+          blendedRate = Math.max(175, Math.min(275, blendedPace * blendedEff));
+          usedSplitPaceEff = true;
+          adjNotes.push(`真实回合${Math.round(livePace)}(效率回归)`);
+        } else {
+          const paceWeight = Math.min(0.65, elapsed * 0.85);
+          const paceRate = elapsed > 0.06 ? (live.total / elapsed) : baseCenter;
+          blendedRate = paceWeight * paceRate + (1 - paceWeight) * baseCenter;
         }
-        const blendedRate = paceWeight * paceRate + (1 - paceWeight) * baseCenter;
         let remExpected = live.remFrac * blendedRate;
 
-        // 第 1 层：投篮方差回归（Shooting Regression）
+        // 第 1 层：投篮方差回归（已分离效率时仅做轻微极端值微调，避免双重计算）
         let volMult = 1.0;
         if (live.avg3 != null) {
+          const regScale = usedSplitPaceEff ? 1.5 : 3.0;
           if (elapsed > 0.12 && live.avg3 > 43) {
-            const regAdj = Math.min(3.5, ((live.avg3 - 43) / 15) * 3.0) * live.remFrac;
+            const regAdj = Math.min(3.5, ((live.avg3 - 43) / 15) * regScale) * live.remFrac;
             remExpected -= regAdj;
             adjNotes.push(`三分偏热回归(-${Math.round(regAdj)}分)`);
           } else if (elapsed > 0.12 && live.avg3 < 28) {
-            const regAdj = Math.min(3.5, ((28 - live.avg3) / 15) * 3.0) * live.remFrac;
+            const regAdj = Math.min(3.5, ((28 - live.avg3) / 15) * regScale) * live.remFrac;
             remExpected += regAdj;
             adjNotes.push(`三分偏冷回归(+${Math.round(regAdj)}分)`);
           }
