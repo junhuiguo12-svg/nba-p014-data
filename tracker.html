@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v2.2 -->
+<!-- VERSION: v2.3 -->
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
@@ -269,9 +269,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.2</span></h1>
+      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.3</span></h1>
       <div class="sub" id="subtitle">正在连接 GitHub 与 ESPN 实时数据…</div>
-      <div class="ver-meta" id="appVersionMeta">版本 v2.2 · 更新于 2026-12-30 20:12 CST</div>
+      <div class="ver-meta" id="appVersionMeta">版本 v2.3 · 更新于 2026-12-30 20:21 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">一键更新</button>
   </div>
@@ -303,8 +303,8 @@
     <h2>手动录入投注单（自动推算动态胜率 & 保留/卖出建议）</h2>
     <div class="form-row">
       <select id="matchupSelect" onchange="onSelectMatchup()"></select>
-      <input type="number" step="0.5" id="lowInput" placeholder="最低总分" />
-      <input type="number" step="0.5" id="highInput" placeholder="最高总分" />
+      <input type="number" step="1" inputmode="numeric" id="lowInput" placeholder="最低总分" />
+      <input type="number" step="1" inputmode="numeric" id="highInput" placeholder="最高总分" />
     </div>
     <div style="display:flex; gap:8px;">
       <button class="btn" style="flex:1;" onclick="addEntry()">加入追踪单</button>
@@ -503,7 +503,7 @@
       let adjNotes = [];
 
       if (p.pace10 != null) {
-        adjNotes.push(`Pace10=${p.pace10}`);
+        adjNotes.push(`Pace10=${Math.round(p.pace10)}`);
       }
       if (p.injury_flag === "EXTREME_CORE_OUT") {
         adjNotes.push("极端缺核标记");
@@ -523,15 +523,15 @@
           if (elapsed > 0.12 && live.avg3 > 43) {
             const regAdj = Math.min(3.5, ((live.avg3 - 43) / 15) * 3.0) * live.remFrac;
             remExpected -= regAdj;
-            adjNotes.push(`三分偏热回归(-${regAdj.toFixed(1)}分)`);
+            adjNotes.push(`三分偏热回归(-${Math.round(regAdj)}分)`);
           } else if (elapsed > 0.12 && live.avg3 < 28) {
             const regAdj = Math.min(3.5, ((28 - live.avg3) / 15) * 3.0) * live.remFrac;
             remExpected += regAdj;
-            adjNotes.push(`三分偏冷回归(+${regAdj.toFixed(1)}分)`);
+            adjNotes.push(`三分偏冷回归(+${Math.round(regAdj)}分)`);
           }
           if (live.avg3 >= 44 || live.avg3 <= 27) {
             volMult *= 1.12;
-            adjNotes.push(`三分波动放大(${live.avg3.toFixed(0)}%)`);
+            adjNotes.push(`三分波动放大(${Math.round(live.avg3)}%)`);
           }
         }
 
@@ -544,9 +544,9 @@
           const blowoutPenalty = pBlowout * 5.5 * Math.min(1, live.remFrac * 1.5);
           remExpected -= blowoutPenalty;
           const basisLabel = (live.liveSpread != null && !isNaN(live.liveSpread))
-            ? `Spread=${live.liveSpread.toFixed(1)}/分差${live.diff}`
+            ? `Spread=${Math.round(live.liveSpread)}/分差${live.diff}`
             : `分差${live.diff}`;
-          adjNotes.push(`打花预期${(pBlowout * 100).toFixed(0)}%(${basisLabel}, -${blowoutPenalty.toFixed(1)}分)`);
+          adjNotes.push(`打花预期${Math.round(pBlowout * 100)}%(${basisLabel}, -${Math.round(blowoutPenalty)}分)`);
         }
 
         // 第 3 层：末节胶着战术犯规加成（Close-Game Foul Boost）
@@ -556,7 +556,7 @@
           const foulBoost = (2.0 + 2.0 * timeFactor) * marginFactor;
           remExpected += foulBoost;
           volMult *= 1.08;
-          adjNotes.push(`末节焦灼犯规加成(+${foulBoost.toFixed(1)}分)`);
+          adjNotes.push(`末节焦灼犯规加成(+${Math.round(foulBoost)}分)`);
         }
 
         muEff = live.total + remExpected;
@@ -580,7 +580,7 @@
         return {
           cls: hit ? "ok" : "low",
           title: hit ? "已完赛 · 命中目标区间" : "已完赛 · 超出买入范围",
-          desc: `终场总分 ${live.total}，${hit ? "稳稳落在" : "未落在"}买入区间 [${e.low.toFixed(1)}, ${e.high.toFixed(1)}] 内。`
+          desc: `终场总分 ${Math.round(live.total)}，${hit ? "稳稳落在" : "未落在"}买入区间 [${Math.round(e.low)}, ${Math.round(e.high)}] 内。`
         };
       }
 
@@ -588,26 +588,26 @@
       const underRisk = proj.recLow < e.low - 2;
       let rangeWarn = "推荐 70% 区间基本落在你买入的范围内。";
       if (overRisk && underRisk) rangeWarn = "当前波动偏大，推荐区间上下两端均可能超出买入范围。";
-      else if (overRisk) rangeWarn = `有偏高破顶风险：推荐上限 ${proj.recHigh.toFixed(1)} 已超过买入上限 ${e.high.toFixed(1)}。`;
-      else if (underRisk) rangeWarn = `有偏低穿底风险：推荐下限 ${proj.recLow.toFixed(1)} 已低于买入下限 ${e.low.toFixed(1)}。`;
+      else if (overRisk) rangeWarn = `有偏高破顶风险：推荐上限 ${Math.round(proj.recHigh)} 已超过买入上限 ${Math.round(e.high)}。`;
+      else if (underRisk) rangeWarn = `有偏低穿底风险：推荐下限 ${Math.round(proj.recLow)} 已低于买入下限 ${Math.round(e.low)}。`;
 
       if (prob >= 0.70) {
         return {
           cls: "ok",
           title: "建议：保留（HOLD）",
-          desc: `动态胜率 ${(prob * 100).toFixed(1)}% 仍高于 70% 安全线。${rangeWarn}`
+          desc: `动态胜率 ${Math.round(prob * 100)}% 仍高于 70% 安全线。${rangeWarn}`
         };
       } else if (prob >= 0.50) {
         return {
           cls: "mid",
           title: "建议：谨慎观察（WATCH）",
-          desc: `动态胜率回落至 ${(prob * 100).toFixed(1)}%。${rangeWarn}`
+          desc: `动态胜率回落至 ${Math.round(prob * 100)}%。${rangeWarn}`
         };
       } else {
         return {
           cls: "low",
           title: "建议：考虑卖出 / 对冲（SELL 参考）",
-          desc: `动态胜率跌至 ${(prob * 100).toFixed(1)}%（<50%）。${rangeWarn}`
+          desc: `动态胜率跌至 ${Math.round(prob * 100)}%（<50%）。${rangeWarn}`
         };
       }
     }
@@ -619,7 +619,7 @@
         const live = liveMap[p.matchup];
         const timeTag = live?.tipoffCST ? `${live.tipoffCST} · ` : "";
         const c = (p.formula_center != null) ? p.formula_center : p.mu;
-        return `<option value="${p.matchup}">${timeTag}${p.matchup} (μ=${c.toFixed(1)})</option>`;
+        return `<option value="${p.matchup}">${timeTag}${p.matchup} (μ=${Math.round(c)})</option>`;
       }).join("");
       if (prev && predictions.some(p => p.matchup === prev)) sel.value = prev;
       onSelectMatchup();
@@ -631,18 +631,20 @@
       if (!p) return;
       const low = p.exp70_low ?? p.q10 ?? (p.mu - 18.5);
       const high = p.exp70_high ?? p.q90 ?? (p.mu + 18.5);
-      document.getElementById("lowInput").value = low.toFixed(1);
-      document.getElementById("highInput").value = high.toFixed(1);
+      document.getElementById("lowInput").value = Math.round(low);
+      document.getElementById("highInput").value = Math.round(high);
     }
 
     function addEntry() {
       const matchup = document.getElementById("matchupSelect").value;
-      const low = parseFloat(document.getElementById("lowInput").value);
-      const high = parseFloat(document.getElementById("highInput").value);
+      const low = Math.round(parseFloat(document.getElementById("lowInput").value));
+      const high = Math.round(parseFloat(document.getElementById("highInput").value));
       if (!matchup || isNaN(low) || isNaN(high) || low >= high) {
         alert("请输入有效的最低总分和最高总分（最低需小于最高）");
         return;
       }
+      document.getElementById("lowInput").value = low;
+      document.getElementById("highInput").value = high;
       const existing = entries.findIndex(e => e.matchup === matchup);
       if (existing >= 0) entries[existing] = { matchup, low, high };
       else entries.unshift({ matchup, low, high });
@@ -713,7 +715,7 @@
         sumP += prob; valid++;
         if (prob >= 0.7) safe++;
 
-        const pct = (prob * 100).toFixed(1);
+        const pct = Math.round(prob * 100);
         const timeStr = live?.tipoffCST ? ` · ${live.tipoffCST} CST` : "";
         let pillHtml = `<span class="live-pill">未开赛${timeStr}</span>`;
         let scoreBox = "";
@@ -732,7 +734,7 @@
                 <span>总分 ${live.total}</span>
               </div>
               <div class="factor-grid">
-                <div class="factor"><div class="f-label">节奏推算</div><div class="f-val">${live.paceProj ? live.paceProj.toFixed(1) : live.total}</div></div>
+                <div class="factor"><div class="f-label">节奏推算</div><div class="f-val">${live.paceProj ? Math.round(live.paceProj) : live.total}</div></div>
                 <div class="factor"><div class="f-label">分差</div><div class="f-val">${live.diff}</div></div>
                 <div class="factor"><div class="f-label">三分%(客/主)</div><div class="f-val">${live.threeStr}</div></div>
                 <div class="factor"><div class="f-label">命中%(客/主)</div><div class="f-val">${live.fgStr}</div></div>
@@ -765,14 +767,14 @@
             </div>
             ${scoreBox}
             <div class="meta-row">
-              <span>买入区间: <strong>[${e.low.toFixed(1)}, ${e.high.toFixed(1)}]</strong></span>
-              <span>推荐70%区间: <strong>[${proj.recLow.toFixed(1)}, ${proj.recHigh.toFixed(1)}]</strong></span>
-              <span>中心 μ=${proj.muEff.toFixed(1)}</span>
+              <span>买入区间: <strong>[${Math.round(e.low)}, ${Math.round(e.high)}]</strong></span>
+              <span>推荐70%区间: <strong>[${Math.round(proj.recLow)}, ${Math.round(proj.recHigh)}]</strong></span>
+              <span>中心 μ=${Math.round(proj.muEff)}</span>
             </div>
             <div class="track-wrap">
               <div class="model-bar" style="left:${pos(proj.recLow)}%; width:${Math.max(2, pos(proj.recHigh) - pos(proj.recLow))}%;"></div>
               <div class="user-bar" style="left:${pos(e.low)}%; width:${Math.max(2, pos(e.high) - pos(e.low))}%;"></div>
-              <div class="mu-dot" title="动态预测中心 ${proj.muEff.toFixed(1)}" style="left:${pos(proj.muEff)}%;"></div>
+              <div class="mu-dot" title="动态预测中心 ${Math.round(proj.muEff)}" style="left:${pos(proj.muEff)}%;"></div>
               ${liveDot}
             </div>
             <div class="axis-labels">
@@ -784,7 +786,7 @@
 
       list.innerHTML = html;
       kpiCount.textContent = String(valid);
-      kpiAvg.textContent = valid ? `${((sumP / valid) * 100).toFixed(1)}%` : "--";
+      kpiAvg.textContent = valid ? `${Math.round((sumP / valid) * 100)}%` : "--";
       kpiSafe.textContent = String(safe);
     }
 
