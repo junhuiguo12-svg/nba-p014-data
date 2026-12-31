@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v2.3 -->
+<!-- VERSION: v2.4 -->
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
@@ -119,6 +119,53 @@
       font-size: 13px;
       background: #fff;
     }
+    .combo-wrap { position: relative; width: 100%; }
+    .combo-trigger {
+      width: 100%;
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 13px;
+      background: #fff;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      cursor: pointer;
+      text-align: left;
+      min-height: 36px;
+    }
+    .combo-trigger:focus { outline: 2px solid #93c5fd; border-color: var(--primary); }
+    .combo-label { display: inline-flex; align-items: center; gap: 5px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+    .combo-caret { font-size: 11px; color: var(--muted); flex-shrink: 0; }
+    .combo-menu {
+      display: none;
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      right: 0;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+      z-index: 50;
+      max-height: 260px;
+      overflow-y: auto;
+      padding: 4px;
+    }
+    .combo-menu.open { display: block; }
+    .combo-item {
+      padding: 8px 10px;
+      border-radius: 7px;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .combo-item:hover, .combo-item.active { background: #eff6ff; }
     .game-head {
       display: flex;
       justify-content: space-between;
@@ -269,9 +316,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.3</span></h1>
+      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.4</span></h1>
       <div class="sub" id="subtitle">正在连接 GitHub 与 ESPN 实时数据…</div>
-      <div class="ver-meta" id="appVersionMeta">版本 v2.3 · 更新于 2026-12-30 20:21 CST</div>
+      <div class="ver-meta" id="appVersionMeta">版本 v2.4 · 更新于 2026-12-30 20:24 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">一键更新</button>
   </div>
@@ -302,7 +349,14 @@
   <div class="card">
     <h2>手动录入投注单（自动推算动态胜率 & 保留/卖出建议）</h2>
     <div class="form-row">
-      <select id="matchupSelect" onchange="onSelectMatchup()"></select>
+      <div class="combo-wrap" id="matchupCombo">
+        <input type="hidden" id="matchupSelect" value="" />
+        <button type="button" class="combo-trigger" id="matchupTrigger" onclick="toggleMatchupMenu(event)">
+          <span class="combo-label" id="matchupTriggerLabel">加载中…</span>
+          <span class="combo-caret">▾</span>
+        </button>
+        <div class="combo-menu" id="matchupMenu"></div>
+      </div>
       <input type="number" step="1" inputmode="numeric" id="lowInput" placeholder="最低总分" />
       <input type="number" step="1" inputmode="numeric" id="highInput" placeholder="最高总分" />
     </div>
@@ -612,17 +666,61 @@
       }
     }
 
+    function formatMatchupLabelHtml(p) {
+      const live = liveMap[p.matchup];
+      const timeTag = live?.tipoffCST ? `<span>${live.tipoffCST} ·</span>` : "";
+      const [awayAbbr, homeAbbr] = String(p.matchup || "").split("@").map(s => s.trim());
+      const aLogo = renderTeamLogo(awayAbbr, live?.awayLogo, "team-logo-sm");
+      const hLogo = renderTeamLogo(homeAbbr, live?.homeLogo, "team-logo-sm");
+      const c = (p.formula_center != null) ? p.formula_center : p.mu;
+      return `${timeTag}${aLogo}<span class="vs-at">@</span>${hLogo}<span>(μ=${Math.round(c)})</span>`;
+    }
+
+    function toggleMatchupMenu(ev) {
+      if (ev) ev.stopPropagation();
+      const menu = document.getElementById("matchupMenu");
+      if (menu) menu.classList.toggle("open");
+    }
+
+    function selectMatchup(matchup) {
+      const sel = document.getElementById("matchupSelect");
+      const triggerLabel = document.getElementById("matchupTriggerLabel");
+      const menu = document.getElementById("matchupMenu");
+      const p = predictions.find(x => x.matchup === matchup);
+      if (!p) return;
+      sel.value = matchup;
+      triggerLabel.innerHTML = formatMatchupLabelHtml(p);
+      menu.querySelectorAll(".combo-item").forEach(el => {
+        el.classList.toggle("active", el.getAttribute("data-matchup") === matchup);
+      });
+      menu.classList.remove("open");
+      onSelectMatchup();
+    }
+
+    document.addEventListener("click", (ev) => {
+      const combo = document.getElementById("matchupCombo");
+      const menu = document.getElementById("matchupMenu");
+      if (combo && menu && !combo.contains(ev.target)) {
+        menu.classList.remove("open");
+      }
+    });
+
     function populateSelect() {
       const sel = document.getElementById("matchupSelect");
+      const menu = document.getElementById("matchupMenu");
+      const triggerLabel = document.getElementById("matchupTriggerLabel");
+      if (!predictions.length) {
+        triggerLabel.textContent = "暂无比赛";
+        menu.innerHTML = "";
+        return;
+      }
       const prev = sel.value;
-      sel.innerHTML = predictions.map(p => {
-        const live = liveMap[p.matchup];
-        const timeTag = live?.tipoffCST ? `${live.tipoffCST} · ` : "";
-        const c = (p.formula_center != null) ? p.formula_center : p.mu;
-        return `<option value="${p.matchup}">${timeTag}${p.matchup} (μ=${Math.round(c)})</option>`;
+      const chosen = (prev && predictions.some(p => p.matchup === prev)) ? prev : predictions[0].matchup;
+      menu.innerHTML = predictions.map(p => {
+        const activeCls = p.matchup === chosen ? " active" : "";
+        return `<div class="combo-item${activeCls}" data-matchup="${p.matchup}" onclick="selectMatchup('${p.matchup}')">${formatMatchupLabelHtml(p)}</div>`;
       }).join("");
-      if (prev && predictions.some(p => p.matchup === prev)) sel.value = prev;
-      onSelectMatchup();
+      selectMatchup(chosen);
     }
 
     function onSelectMatchup() {
