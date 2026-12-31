@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v1.2 -->
+<!-- VERSION: v1.3 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -324,9 +324,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.2</span></h1>
+      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.3</span></h1>
       <div class="sub" id="subtitle">Connecting to GitHub model & ESPN live data…</div>
-      <div class="ver-meta" id="appVersionMeta">Version v1.2 · Updated 2026-12-30 23:11 CST</div>
+      <div class="ver-meta" id="appVersionMeta">Version v1.3 · Updated 2026-12-30 23:13 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">Refresh</button>
   </div>
@@ -971,14 +971,14 @@
                   <div class="f-val">${paceVal}</div>
                   <div class="f-sub">DK ${dkVal != null ? dkVal : "--"}</div>
                 </div>
-                <div class="factor"><div class="f-label">Margin</div><div class="f-val">${live.diff}</div></div>
-                <div class="factor"><div class="f-label">3P% (A/H)</div><div class="f-val">${live.threeStr}</div></div>
-                <div class="factor"><div class="f-label">FG% (A/H)</div><div class="f-val">${live.fgStr}</div></div>
                 <div class="factor" title="${trend.title}">
                   <div class="f-label">Trending</div>
                   <div class="f-val trend-arrows">${trend.html}</div>
                   <div class="f-sub" style="color:var(--muted);">${trend.sub}</div>
                 </div>
+                <div class="factor"><div class="f-label">Margin</div><div class="f-val">${live.diff}</div></div>
+                <div class="factor"><div class="f-label">3P% (A/H)</div><div class="f-val">${live.threeStr}</div></div>
+                <div class="factor"><div class="f-label">FG% (A/H)</div><div class="f-val">${live.fgStr}</div></div>
               </div>
             </div>
           `;
