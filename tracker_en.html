@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v1.10 -->
+<!-- VERSION: v1.11 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -370,9 +370,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.10</span></h1>
+      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.11</span></h1>
       <div class="sub" id="subtitle">Connecting to GitHub model & ESPN live data…</div>
-      <div class="ver-meta" id="appVersionMeta">Version v1.10 · Updated 2026-12-31 10:19 CST</div>
+      <div class="ver-meta" id="appVersionMeta">Version v1.11 · Updated 2026-12-31 13:13 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">Refresh</button>
   </div>
@@ -479,7 +479,17 @@
       const state = statusObj?.type?.state || "pre";
       if (state === "pre") return 1.0;
       if (state === "post") return 0.0;
+      const typeName = String(statusObj?.type?.name || "");
+      const detailStr = String(statusObj?.type?.shortDetail || statusObj?.type?.description || "");
       const period = Number(statusObj?.period || 1);
+      // ESPN reports Halftime as period=2, displayClock="12:00" (clock=720) — must return 0.50, not 0.75!
+      if (typeName === "STATUS_HALFTIME" || /halftime/i.test(detailStr)) {
+        return 0.5;
+      }
+      if (typeName === "STATUS_END_PERIOD" || /^end\s+of\b/i.test(detailStr)) {
+        if (period >= 4) return 0.02;
+        return Math.max(0.01, Math.min(1.0, ((4 - period) * 12) / 48));
+      }
       const clockStr = String(statusObj?.displayClock || "12:00");
       let minsLeftInPeriod = 12;
       if (clockStr.includes(":")) {
