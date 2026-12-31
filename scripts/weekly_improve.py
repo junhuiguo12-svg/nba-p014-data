@@ -62,9 +62,20 @@ def run_weekly_improvement(
     after_params = get_active_model_params(db_path=db_path)
     after_cal = run_calibration(db_path=db_path, date=None)
 
-    # 5. Optional closing-line backtest summary if real historical CSV exists
+    # 5. Refresh player PPG & real team-leader lookups + closing-line backtest
+    roster_refresh_note = "已跳过（离线/测试模式）"
     line_bt: dict[str, Any] | None = None
     if real_games_csv is not None and Path(real_games_csv).exists():
+        try:
+            from scripts.duckdb_loader import fetch_player_ppg_lookup, refresh_team_leaders_lookup
+
+            ppg_map = fetch_player_ppg_lookup()
+            leaders_map = refresh_team_leaders_lookup()
+            roster_refresh_note = f"已刷新（球员得分键 `{len(ppg_map)}` 条，球队老大 `{len(leaders_map)}` 队）"
+        except Exception as exc:
+            roster_refresh_note = f"刷新跳过（沿用本地缓存）: {exc}"
+            print(f"[warn] Team leaders / player PPG refresh skipped: {exc}")
+
         try:
             line_bt = run_closing_line_backtest(
                 csv_path=real_games_csv,
@@ -110,6 +121,7 @@ def run_weekly_improvement(
         "## 一、本周结论",
         f"- {status_line}",
         f"- 已结算样本量：**{full_m['count']} 场**（本次补结算 Pace10 预测 **{pace10_settled} 场**）",
+        f"- 球队老大 / 球员得分表：{roster_refresh_note}",
     ]
     for d in detail_lines:
         lines.append(f"- {d}")

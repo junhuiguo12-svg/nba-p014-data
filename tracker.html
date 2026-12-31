@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v2.15 -->
+<!-- VERSION: v2.16 -->
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
@@ -190,6 +190,19 @@
     .tier-pill.fast { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
     .tier-pill.caution { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
     .tier-pill.normal { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+    .src-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 800;
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+    .src-badge.k { background: #ccfbf1; color: #0f766e; border: 1px solid #5eead4; }
+    .src-badge.f { background: #e2e8f0; color: #475569; border: 1px solid #cbd5e1; }
     .tier-legend {
       margin-top: 6px;
       font-size: 11px;
@@ -357,9 +370,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.15</span></h1>
+      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.16</span></h1>
       <div class="sub" id="subtitle">正在连接 GitHub 与 ESPN 实时数据…</div>
-      <div class="ver-meta" id="appVersionMeta">版本 v2.15 · 更新于 2026-12-31 09:32 CST</div>
+      <div class="ver-meta" id="appVersionMeta">版本 v2.16 · 更新于 2026-12-31 10:19 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">一键更新</button>
   </div>
@@ -409,6 +422,8 @@
       <span class="tier-pill top">★ 优选</span><span>健康且低波动/正Edge</span>
       <span class="tier-pill fast">⚡ 快节奏</span><span>Pace&gt;100.6</span>
       <span class="tier-pill caution">⚠ 缺核</span><span>极端缺核风险</span>
+      <span class="src-badge k">K</span><span>Kalshi多档边际</span>
+      <span class="src-badge f">F</span><span>理论回退</span>
     </div>
     <div class="status" id="fetchStatus">数据源：GitHub 模型 + ESPN Scoreboard（芝加哥时间 CST）</div>
   </div>
@@ -846,6 +861,13 @@
       return { ms: Number.MAX_SAFE_INTEGER, label: "" };
     }
 
+    function renderSrcBadge(p) {
+      const isKalshi = p?.market_prob_source === "kalshi_strikes";
+      return isKalshi
+        ? `<span class="src-badge k" title="边际来源：Kalshi 实时多档位插值">K</span>`
+        : `<span class="src-badge f" title="边际来源：理论参考分布回退 (Fallback)">F</span>`;
+    }
+
     function formatMatchupLabelHtml(p) {
       const live = liveMap[p.matchup];
       const tip = getTipoffInfo(p);
@@ -855,7 +877,7 @@
       const hLogo = renderTeamLogo(homeAbbr, live?.homeLogo, "team-logo-sm");
       const c = (p.formula_center != null) ? p.formula_center : p.mu;
       const tier = classifyGameTier(p);
-      return `<span class="tier-pill ${tier.key}">${tier.label}</span>${timeTag}${aLogo}<span class="vs-at">@</span>${hLogo}<span>(μ=${Math.round(c)})</span>`;
+      return `<span class="tier-pill ${tier.key}">${tier.label}</span>${renderSrcBadge(p)}${timeTag}${aLogo}<span class="vs-at">@</span>${hLogo}<span>(μ=${Math.round(c)})</span>`;
     }
 
     function toggleMatchupMenu(ev) {
@@ -1124,7 +1146,7 @@
           <div class="card tier-${tier.key}">
             <div class="game-head">
               <div class="head-left">
-                <span class="tier-pill ${tier.key}">${tier.label}</span>
+                <span class="tier-pill ${tier.key}">${tier.label}</span>${renderSrcBadge(p)}
                 <span class="matchup" title="${e.matchup}">${awayLogoHtml}<span class="vs-at">@</span>${homeLogoHtml}</span>${pillHtml}
                 <button class="remove-btn" onclick="removeEntry('${e.matchup}')">删除</button>
               </div>

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v1.9 -->
+<!-- VERSION: v1.10 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -190,6 +190,19 @@
     .tier-pill.fast { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
     .tier-pill.caution { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
     .tier-pill.normal { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+    .src-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 800;
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+    .src-badge.k { background: #ccfbf1; color: #0f766e; border: 1px solid #5eead4; }
+    .src-badge.f { background: #e2e8f0; color: #475569; border: 1px solid #cbd5e1; }
     .tier-legend {
       margin-top: 6px;
       font-size: 11px;
@@ -357,9 +370,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.9</span></h1>
+      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.10</span></h1>
       <div class="sub" id="subtitle">Connecting to GitHub model & ESPN live data…</div>
-      <div class="ver-meta" id="appVersionMeta">Version v1.9 · Updated 2026-12-31 09:32 CST</div>
+      <div class="ver-meta" id="appVersionMeta">Version v1.10 · Updated 2026-12-31 10:19 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">Refresh</button>
   </div>
@@ -409,6 +422,8 @@
       <span class="tier-pill top">★ Top</span><span>Healthy + Low Pace/Edge</span>
       <span class="tier-pill fast">⚡ Fast</span><span>Pace&gt;100.6</span>
       <span class="tier-pill caution">⚠ Injury</span><span>Extreme core out</span>
+      <span class="src-badge k">K</span><span>Kalshi strikes edge</span>
+      <span class="src-badge f">F</span><span>Fallback</span>
     </div>
     <div class="status" id="fetchStatus">Sources: GitHub Model + ESPN Live Odds (America/Chicago CST)</div>
   </div>
@@ -846,6 +861,13 @@
       return { ms: Number.MAX_SAFE_INTEGER, label: "" };
     }
 
+    function renderSrcBadge(p) {
+      const isKalshi = p?.market_prob_source === "kalshi_strikes";
+      return isKalshi
+        ? `<span class="src-badge k" title="Edge source: Kalshi live multi-strike interpolation">K</span>`
+        : `<span class="src-badge f" title="Edge source: consensus reference fallback">F</span>`;
+    }
+
     function formatMatchupLabelHtml(p) {
       const live = liveMap[p.matchup];
       const tip = getTipoffInfo(p);
@@ -855,7 +877,7 @@
       const hLogo = renderTeamLogo(homeAbbr, live?.homeLogo, "team-logo-sm");
       const c = (p.formula_center != null) ? p.formula_center : p.mu;
       const tier = classifyGameTier(p);
-      return `<span class="tier-pill ${tier.key}">${tier.label}</span>${timeTag}${aLogo}<span class="vs-at">@</span>${hLogo}<span>(μ=${Math.round(c)})</span>`;
+      return `<span class="tier-pill ${tier.key}">${tier.label}</span>${renderSrcBadge(p)}${timeTag}${aLogo}<span class="vs-at">@</span>${hLogo}<span>(μ=${Math.round(c)})</span>`;
     }
 
     function toggleMatchupMenu(ev) {
@@ -1131,7 +1153,7 @@
           <div class="card tier-${tier.key}">
             <div class="game-head">
               <div class="head-left">
-                <span class="tier-pill ${tier.key}">${tier.label}</span>
+                <span class="tier-pill ${tier.key}">${tier.label}</span>${renderSrcBadge(p)}
                 <span class="matchup" title="${e.matchup}">${awayLogoHtml}<span class="vs-at">@</span>${homeLogoHtml}</span>${pillHtml}
                 <button class="remove-btn" onclick="removeEntry('${e.matchup}')">Remove</button>
               </div>

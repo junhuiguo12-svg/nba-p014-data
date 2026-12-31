@@ -54,7 +54,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add weekly_improvement_latest.md nba_p014_report.html nba_p014_dashboard.png \
-                  data/nba_p014.db data/nba_p014_export.csv data/html_versions.json
+                  data/nba_p014.db data/nba_p014_export.csv data/html_versions.json \
+                  data/player_ppg.json data/team_leaders.json
           if git diff --cached --quiet; then
             echo "No changes to commit."
             exit 0

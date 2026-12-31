@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import statistics
 import time
 import urllib.error
@@ -689,22 +690,43 @@ class LiveWebDataSource:
     def _fetch_kalshi_series_markets(
         self, series_ticker: str, date_token: str, max_pages: int = 4
     ) -> list[dict[str, Any]]:
-        """Read-only pagination of Kalshi public markets filtered by event date token."""
+        """Read-only pagination of Kalshi public markets filtered by event date token with 429 backoff."""
         matched: list[dict[str, Any]] = []
         cursor: str | None = None
-        for _ in range(max_pages):
+        headers = {"User-Agent": DEFAULT_NBA_HEADERS["User-Agent"], "Accept": "application/json"}
+        for page_idx in range(max_pages):
+            if page_idx > 0:
+                time.sleep(0.35)
             params = {"series_ticker": series_ticker, "limit": "200"}
             if cursor:
                 params["cursor"] = cursor
             url = f"{self.KALSHI_MARKETS_URL}?{urllib.parse.urlencode(params)}"
-            payload = json.loads(
-                _http_get_bytes(
-                    url,
-                    headers={"User-Agent": DEFAULT_NBA_HEADERS["User-Agent"], "Accept": "application/json"},
-                    retries=2,
-                    timeout=10.0,
-                ).decode("utf-8")
-            )
+            raw_bytes: bytes | None = None
+            last_exc: Exception | None = None
+            for attempt in range(4):
+                try:
+                    raw_bytes = _http_get_bytes(url, headers=headers, retries=1, timeout=10.0)
+                    break
+                except urllib.error.HTTPError as exc:
+                    last_exc = exc
+                    if exc.code in (429, 500, 502, 503, 504) and attempt < 3:
+                        retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                        try:
+                            wait_s = min(10.0, max(1.0, float(retry_after))) if retry_after else min(10.0, 1.5 * (2**attempt))
+                        except ValueError:
+                            wait_s = min(10.0, 1.5 * (2**attempt))
+                        time.sleep(wait_s)
+                        continue
+                    raise
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt < 2:
+                        time.sleep(1.0 * (attempt + 1))
+                        continue
+                    raise
+            if raw_bytes is None:
+                raise RuntimeError(f"Kalshi fetch failed for {series_ticker}: {last_exc}")
+            payload = json.loads(raw_bytes.decode("utf-8"))
             for m in payload.get("markets", []):
                 if date_token in str(m.get("event_ticker", "")):
                     matched.append(m)
@@ -1035,34 +1057,66 @@ def run_morning_slate(
                     prob_parts.append("B2B")
                 note_str = " | ".join(p for p in [inj.notes, ", ".join(prob_parts)] if p)
             else:
-                consensus = None
-                low, high = None, None
-                pred = {}
-                shadow_total = ""
-                shadow_ml = ""
-                source_url = game.source_url
-                note_str = inj.notes
+                existing = conn.execute(
+                    """
+                    SELECT consensus_total, range_low, range_high, shadow_total, shadow_ml,
+                           source_url, notes, odds_source, kalshi_strikes_json
+                    FROM games
+                    WHERE date = ? AND matchup = ?
+                    """,
+                    (date_cst, game.matchup),
+                ).fetchone()
+                if existing is not None and existing["consensus_total"] is not None:
+                    consensus = float(existing["consensus_total"])
+                    low = float(existing["range_low"]) if existing["range_low"] is not None else compute_range(consensus, half_width=half_width)[0]
+                    high = float(existing["range_high"]) if existing["range_high"] is not None else compute_range(consensus, half_width=half_width)[1]
+                    pred = predict_game(
+                        active_params,
+                        consensus_total=consensus,
+                        injury_flag=inj.injury_flag,
+                        is_b2b=is_b2b,
+                    )
+                    shadow_total = str(existing["shadow_total"] or "")
+                    shadow_ml = str(existing["shadow_ml"] or "")
+                    source_url = str(existing["source_url"] or game.source_url)
+                    odds_source = str(existing["odds_source"] or "")
+                    kalshi_strikes_json = str(existing["kalshi_strikes_json"] or "")
+                    old_notes = str(existing["notes"] or "")
+                    kalshi_tail = old_notes[old_notes.index("Kalshi"):].strip() if "Kalshi" in old_notes else ""
+                    note_str = " | ".join(p for p in [inj.notes, kalshi_tail] if p)
+                else:
+                    consensus = None
+                    low, high = None, None
+                    pred = {}
+                    shadow_total = ""
+                    shadow_ml = ""
+                    source_url = game.source_url
+                    note_str = inj.notes
 
-            upsert_game(
-                conn,
-                {
-                    "date": date_cst,
-                    "matchup": game.matchup,
-                    "tipoff_cst": game.tipoff_cst,
-                    "consensus_total": consensus,
-                    "range_low": low,
-                    "range_high": high,
-                    "injury_flag": inj.injury_flag,
-                    "shadow_total": shadow_total,
-                    "shadow_ml": shadow_ml,
-                    "source_url": source_url,
-                    "notes": note_str,
-                    "is_b2b": is_b2b,
-                    "odds_source": odds_source,
-                    "kalshi_strikes_json": kalshi_strikes_json,
-                    **pred,
-                },
-            )
+            try:
+                upsert_game(
+                    conn,
+                    {
+                        "date": date_cst,
+                        "matchup": game.matchup,
+                        "tipoff_cst": game.tipoff_cst,
+                        "consensus_total": consensus,
+                        "range_low": low,
+                        "range_high": high,
+                        "injury_flag": inj.injury_flag,
+                        "shadow_total": shadow_total,
+                        "shadow_ml": shadow_ml,
+                        "source_url": source_url,
+                        "notes": note_str,
+                        "is_b2b": is_b2b,
+                        "odds_source": odds_source,
+                        "kalshi_strikes_json": kalshi_strikes_json,
+                        **pred,
+                    },
+                )
+            except sqlite3.IntegrityError:
+                print(f"[warn] {game.matchup} 暂无有效盘口（可能触发 Kalshi 429 限流），旧库约束不允许空值，已安全跳过。")
+                continue
             count += 1
     finally:
         conn.close()

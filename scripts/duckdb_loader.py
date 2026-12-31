@@ -90,6 +90,55 @@ def fetch_player_ppg_lookup(
     return lookup
 
 
+TEAM_LEADERS_JSON = Path("data/team_leaders.json")
+
+
+def refresh_team_leaders_lookup(
+    out_path: Path | str = TEAM_LEADERS_JSON,
+    min_gp: int = 5,
+    top_n: int = 2,
+) -> dict[str, list[dict[str, Any]]]:
+    """Fetch each NBA team's current-season top PPG leaders from DuckDB and save JSON."""
+    con = duckdb.connect(":memory:")
+    con.execute("INSTALL httpfs; LOAD httpfs;")
+    con.execute(f"ATTACH '{DUCKDB_URL}' AS nba (READ_ONLY);")
+
+    q = f"""
+    WITH ranked AS (
+        SELECT
+            ts.nba_abbrev AS team,
+            p.name AS player_name,
+            pg.pts,
+            pg.gp,
+            ROW_NUMBER() OVER (PARTITION BY ts.nba_abbrev ORDER BY pg.pts DESC) AS rn
+        FROM nba.player_season_stats_per_game pg
+        JOIN nba.players p ON pg.player_id = p.player_id
+        JOIN nba.team_seasons ts ON pg.team_id = ts.team_id AND pg.season = ts.season
+        WHERE pg.season = (
+            SELECT MAX(season) FROM nba.player_season_stats_per_game WHERE season_type = 'regular_season'
+        )
+          AND pg.season_type = 'regular_season'
+          AND pg.gp >= {int(min_gp)}
+          AND pg.pts IS NOT NULL
+    )
+    SELECT team, player_name, ROUND(pts, 2) AS ppg, gp, rn
+    FROM ranked
+    WHERE rn <= {int(top_n)}
+    ORDER BY team, rn
+    """
+    df = con.execute(q).fetchdf()
+    leaders: dict[str, list[dict[str, Any]]] = {}
+    for team, g in df.groupby("team"):
+        leaders[str(team)] = [
+            {"name": str(r.player_name), "ppg": float(r.ppg), "rank": int(r.rn)}
+            for r in g.itertuples()
+        ]
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(leaders, ensure_ascii=False, indent=2), encoding="utf-8")
+    return leaders
+
+
 def fetch_real_games(
     min_season: int = 2024,
     game_types: tuple[str, ...] = ("regular_season",),
