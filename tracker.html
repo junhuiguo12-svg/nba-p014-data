@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>NBA P-014 实时追踪看板</title>
+  <title>NBA P-014 实时追踪与风控看板</title>
   <style>
     :root {
       --bg: #f4f6f9;
@@ -136,6 +136,20 @@
     .ok { background: var(--green-bg); color: var(--green); }
     .mid { background: var(--amber-bg); color: var(--amber); }
     .low { background: var(--red-bg); color: var(--red); }
+
+    .advice-box {
+      border-radius: 10px;
+      padding: 9px 11px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      line-height: 1.5;
+      border: 1px solid transparent;
+    }
+    .advice-box.ok { background: #f0fdf4; border-color: #bbf7d0; color: #166534; }
+    .advice-box.mid { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+    .advice-box.low { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+    .advice-title { font-weight: 700; font-size: 13px; margin-bottom: 2px; }
+
     .score-box {
       background: #f8fafc;
       border: 1px solid var(--border);
@@ -165,16 +179,6 @@
     }
     .factor .f-label { font-size: 10px; color: var(--muted); }
     .factor .f-val { font-size: 11px; font-weight: 700; margin-top: 2px; color: #0f172a; }
-    .warn-tag {
-      display: inline-block;
-      margin-top: 6px;
-      font-size: 11px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 6px;
-      background: var(--amber-bg);
-      color: var(--amber);
-    }
     .meta-row {
       display: flex;
       justify-content: space-between;
@@ -254,7 +258,7 @@
   </div>
 
   <div class="banner">
-    <span>纯统计模式 · 冻结余额 <strong>$972.57</strong></span>
+    <span>纯统计决策参考 · 冻结余额 <strong>$972.57</strong></span>
     <span>
       <a href="https://raw.githubusercontent.com/junhuiguo12-svg/nba-p014-data/main/nba_p014_report.html" target="_blank">静态看板</a>
       <a href="https://raw.githubusercontent.com/junhuiguo12-svg/nba-p014-data/main/nba_p014_dashboard.png" target="_blank">总览图</a>
@@ -267,17 +271,17 @@
       <div class="val" id="kpiCount">0</div>
     </div>
     <div class="kpi">
-      <div class="label">实时综合胜率</div>
+      <div class="label">动态综合胜率</div>
       <div class="val" id="kpiAvg">--</div>
     </div>
     <div class="kpi">
-      <div class="label">≥70% 安全场次</div>
+      <div class="label">建议保留场次</div>
       <div class="val" id="kpiSafe">0</div>
     </div>
   </div>
 
   <div class="card">
-    <h2>手动录入投注单（自动匹配模型 & 实时比分/节奏/三分/罚球）</h2>
+    <h2>手动录入投注单（自动推算动态胜率 & 保留/卖出建议）</h2>
     <div class="form-row">
       <select id="matchupSelect" onchange="onSelectMatchup()"></select>
       <input type="number" step="0.5" id="lowInput" placeholder="最低总分" />
@@ -287,7 +291,7 @@
       <button class="btn" style="flex:1;" onclick="addEntry()">加入追踪单</button>
       <button class="btn btn-outline" onclick="clearEntries()">清空</button>
     </div>
-    <div class="status" id="fetchStatus">数据源：GitHub 模型 + ESPN Scoreboard & Boxscore</div>
+    <div class="status" id="fetchStatus">数据源：GitHub 模型 + ESPN Scoreboard</div>
   </div>
 
   <div id="trackerList"></div>
@@ -340,7 +344,16 @@
       return Math.max(0.01, Math.min(1.0, (periodsLeft * 12 + minsLeftInPeriod) / 48));
     }
 
-    function getStat(comp, names) {
+    function getStatNum(comp, names) {
+      const stats = comp?.statistics || [];
+      for (const n of names) {
+        const found = stats.find(s => s.name === n);
+        if (found) return parseFloat(found.displayValue);
+      }
+      return null;
+    }
+
+    function getStatStr(comp, names) {
       const stats = comp?.statistics || [];
       for (const n of names) {
         const found = stats.find(s => s.name === n);
@@ -351,7 +364,7 @@
 
     async function fetchAll(manual = false) {
       const statusEl = document.getElementById("fetchStatus");
-      statusEl.textContent = "正在同步 GitHub 模型与 ESPN 实时比分/技术统计…";
+      statusEl.textContent = "正在同步 GitHub 模型与 ESPN 实时数据…";
       let modelOk = false, liveOk = false;
 
       try {
@@ -384,13 +397,12 @@
           const detail = ev.status?.type?.shortDetail || "";
           const remFrac = calcRemainingFraction(ev.status);
 
-          // 提取三分与罚球数据（若 scoreboard 未返回则显示 --）
-          const a3 = getStat(away, ["threePointPct", "threePointFieldGoalPct"]);
-          const h3 = getStat(home, ["threePointPct", "threePointFieldGoalPct"]);
-          const aFt = getStat(away, ["freeThrowsAttempted", "freeThrowsMade-freeThrowsAttempted"]);
-          const hFt = getStat(home, ["freeThrowsAttempted", "freeThrowsMade-freeThrowsAttempted"]);
-          const aFg = getStat(away, ["fieldGoalPct"]);
-          const hFg = getStat(home, ["fieldGoalPct"]);
+          const a3 = getStatStr(away, ["threePointPct", "threePointFieldGoalPct"]);
+          const h3 = getStatStr(home, ["threePointPct", "threePointFieldGoalPct"]);
+          const a3n = getStatNum(away, ["threePointPct", "threePointFieldGoalPct"]);
+          const h3n = getStatNum(home, ["threePointPct", "threePointFieldGoalPct"]);
+          const aFg = getStatStr(away, ["fieldGoalPct"]);
+          const hFg = getStatStr(home, ["fieldGoalPct"]);
 
           liveMap[`${aAbbr} @ ${hAbbr}`] = {
             away: aAbbr, home: hAbbr,
@@ -398,10 +410,10 @@
             total: aScore + hScore,
             diff: Math.abs(aScore - hScore),
             state, detail, remFrac,
-            paceProj: (state === "in" && remFrac < 0.96) ? ((aScore + hScore) / (1 - remFrac)) : null,
+            paceProj: (state === "in" && remFrac < 0.94) ? ((aScore + hScore) / (1 - remFrac)) : null,
             threeStr: (a3 && h3) ? `${a3}% / ${h3}%` : "--",
-            fgStr: (aFg && hFg) ? `${aFg}% / ${hFg}%` : "--",
-            ftStr: (aFt && hFt) ? `${aFt} / ${hFt}` : "--"
+            avg3: (a3n != null && h3n != null) ? (a3n + h3n) / 2 : null,
+            fgStr: (aFg && hFg) ? `${aFg}% / ${hFg}%` : "--"
           };
         }
         liveOk = true;
@@ -413,6 +425,88 @@
 
       if (modelOk) populateSelect();
       render();
+    }
+
+    function computeDynamicProjection(p, live) {
+      let muEff = p.mu;
+      let sigmaEff = p.sigma;
+      let adjNotes = [];
+
+      if (live && live.state === "in") {
+        const elapsed = 1 - live.remFrac;
+        // 节奏权重随已打时间平滑上升（最多 65%，避免开局 2 分钟噪声过大）
+        const paceWeight = Math.min(0.65, elapsed * 0.85);
+        const paceRate = elapsed > 0.06 ? (live.total / elapsed) : p.mu;
+        const blendedRate = paceWeight * paceRate + (1 - paceWeight) * p.mu;
+        let remExpected = live.remFrac * blendedRate;
+
+        // 吹花/垃圾时间降速修正（分差 ≥ 18 分）
+        if (live.diff >= 18) {
+          remExpected -= (live.diff >= 24 ? 5.5 : 3.0) * Math.min(1, live.remFrac * 2);
+          adjNotes.push(`分差${live.diff}分降速修正`);
+        }
+
+        // 外线命中率极端偏离时略微放大波动率
+        let volMult = 1.0;
+        if (live.avg3 != null && (live.avg3 >= 44 || live.avg3 <= 27)) {
+          volMult = 1.12;
+          adjNotes.push(`三分波动放大(${live.avg3.toFixed(0)}%)`);
+        }
+
+        muEff = live.total + remExpected;
+        sigmaEff = Math.max(2.0, p.sigma * Math.sqrt(live.remFrac) * volMult);
+      } else if (live && live.state === "post") {
+        muEff = live.total;
+        sigmaEff = 0;
+      }
+
+      // 70% 推荐区间 (Student-t df=6 近似 70% 半宽 ~1.13 * sigma)
+      const hw70 = sigmaEff > 0 ? 1.13 * sigmaEff : 0;
+      return {
+        muEff,
+        sigmaEff,
+        recLow: muEff - hw70,
+        recHigh: muEff + hw70,
+        adjNotes
+      };
+    }
+
+    function buildAdvice(e, proj, prob, live) {
+      if (live && live.state === "post") {
+        const hit = live.total >= e.low && live.total <= e.high;
+        return {
+          cls: hit ? "ok" : "low",
+          title: hit ? "已完赛 · 命中目标区间" : "已完赛 · 超出买入范围",
+          desc: `终场总分 ${live.total}，${hit ? "稳稳落在" : "未落在"}买入区间 [${e.low.toFixed(1)}, ${e.high.toFixed(1)}] 内。`
+        };
+      }
+
+      const overRisk = proj.recHigh > e.high + 2;
+      const underRisk = proj.recLow < e.low - 2;
+      let rangeWarn = "推荐 70% 区间基本落在你买入的范围内。";
+      if (overRisk && underRisk) rangeWarn = "当前波动偏大，推荐区间上下两端均可能超出买入范围。";
+      else if (overRisk) rangeWarn = `有偏高破顶风险：推荐上限 ${proj.recHigh.toFixed(1)} 已超过买入上限 ${e.high.toFixed(1)}。`;
+      else if (underRisk) rangeWarn = `有偏低穿底风险：推荐下限 ${proj.recLow.toFixed(1)} 已低于买入下限 ${e.low.toFixed(1)}。`;
+
+      if (prob >= 0.70) {
+        return {
+          cls: "ok",
+          title: "建议：保留（HOLD）",
+          desc: `动态胜率 ${(prob * 100).toFixed(1)}% 仍高于 70% 安全线。${rangeWarn}`
+        };
+      } else if (prob >= 0.50) {
+        return {
+          cls: "mid",
+          title: "建议：谨慎观察（WATCH）",
+          desc: `动态胜率回落至 ${(prob * 100).toFixed(1)}%。${rangeWarn}`
+        };
+      } else {
+        return {
+          cls: "low",
+          title: "建议：考虑卖出 / 对冲（SELL 参考）",
+          desc: `动态胜率跌至 ${(prob * 100).toFixed(1)}%（<50%）。${rangeWarn}`
+        };
+      }
     }
 
     function populateSelect() {
@@ -479,29 +573,21 @@
         const p = predictions.find(x => x.matchup === e.matchup);
         if (!p) return "";
         const live = liveMap[e.matchup];
+        const proj = computeDynamicProjection(p, live);
+        const prob = intervalProb(e.low, e.high, proj.muEff, proj.sigmaEff);
+        const advice = buildAdvice(e, proj, prob, live);
 
-        let muEff = p.mu;
-        let sigmaEff = p.sigma;
-        let prob = intervalProb(e.low, e.high, muEff, sigmaEff);
+        sumP += prob; valid++;
+        if (prob >= 0.7) safe++;
+
+        const pct = (prob * 100).toFixed(1);
         let pillHtml = `<span class="live-pill">未开赛</span>`;
         let scoreBox = "";
 
         if (live && (live.state === "in" || live.state === "post")) {
-          if (live.state === "in") {
-            muEff = live.total + live.remFrac * p.mu;
-            sigmaEff = p.sigma * Math.sqrt(live.remFrac);
-            prob = intervalProb(e.low, e.high, muEff, sigmaEff);
-            pillHtml = `<span class="live-pill in-progress">进行中 · ${live.detail}</span>`;
-          } else {
-            muEff = live.total;
-            sigmaEff = 0;
-            prob = (live.total >= e.low && live.total <= e.high) ? 1 : 0;
-            pillHtml = `<span class="live-pill final">已完赛</span>`;
-          }
-
-          const warnHtml = (live.state === "in" && live.diff >= 18)
-            ? `<div class="warn-tag">分差 ${live.diff} 分：注意末节垃圾时间降速</div>`
-            : "";
+          pillHtml = live.state === "in"
+            ? `<span class="live-pill in-progress">进行中 · ${live.detail}</span>`
+            : `<span class="live-pill final">已完赛</span>`;
 
           scoreBox = `
             <div class="score-box">
@@ -515,23 +601,16 @@
                 <div class="factor"><div class="f-label">三分%(客/主)</div><div class="f-val">${live.threeStr}</div></div>
                 <div class="factor"><div class="f-label">命中%(客/主)</div><div class="f-val">${live.fgStr}</div></div>
               </div>
-              ${warnHtml}
             </div>
           `;
         }
 
-        sumP += prob; valid++;
-        if (prob >= 0.7) safe++;
-
-        const pct = (prob * 100).toFixed(1);
-        const cls = prob >= 0.7 ? "ok" : prob >= 0.5 ? "mid" : "low";
         const minAxis = 180, maxAxis = 270;
         const pos = v => Math.max(0, Math.min(100, ((v - minAxis) / (maxAxis - minAxis)) * 100));
-        const mLow = p.q10 ?? (muEff - 18.5);
-        const mHigh = p.q90 ?? (muEff + 18.5);
         const liveDot = (live && live.state !== "pre" && live.total >= minAxis && live.total <= maxAxis)
           ? `<div class="score-dot" title="当前总分 ${live.total}" style="left:${pos(live.total)}%;"></div>`
           : "";
+        const adjText = proj.adjNotes.length ? ` · 已含：${proj.adjNotes.join("、")}` : "";
 
         return `
           <div class="card">
@@ -540,18 +619,22 @@
                 <span class="matchup">${e.matchup}</span>${pillHtml}
                 <button class="remove-btn" onclick="removeEntry('${e.matchup}')">删除</button>
               </div>
-              <span class="badge ${cls}">${live?.state === "post" ? (prob === 1 ? "已命中" : "未命中") : `实时胜率 ${pct}%`}</span>
+              <span class="badge ${advice.cls}">${live?.state === "post" ? (prob === 1 ? "已命中" : "未命中") : `实时胜率 ${pct}%`}</span>
+            </div>
+            <div class="advice-box ${advice.cls}">
+              <div class="advice-title">${advice.title}</div>
+              <div>${advice.desc}${adjText}</div>
             </div>
             ${scoreBox}
             <div class="meta-row">
               <span>买入区间: <strong>[${e.low.toFixed(1)}, ${e.high.toFixed(1)}]</strong></span>
-              <span>实时预测: <strong>μ=${muEff.toFixed(1)}</strong> ± ${sigmaEff.toFixed(1)}</span>
-              <span>盘口: ${p.consensus_total ?? "--"}</span>
+              <span>推荐70%区间: <strong>[${proj.recLow.toFixed(1)}, ${proj.recHigh.toFixed(1)}]</strong></span>
+              <span>中心 μ=${proj.muEff.toFixed(1)}</span>
             </div>
             <div class="track-wrap">
-              <div class="model-bar" style="left:${pos(mLow)}%; width:${Math.max(2, pos(mHigh) - pos(mLow))}%;"></div>
+              <div class="model-bar" style="left:${pos(proj.recLow)}%; width:${Math.max(2, pos(proj.recHigh) - pos(proj.recLow))}%;"></div>
               <div class="user-bar" style="left:${pos(e.low)}%; width:${Math.max(2, pos(e.high) - pos(e.low))}%;"></div>
-              <div class="mu-dot" title="实时预测中心 ${muEff.toFixed(1)}" style="left:${pos(muEff)}%;"></div>
+              <div class="mu-dot" title="动态预测中心 ${proj.muEff.toFixed(1)}" style="left:${pos(proj.muEff)}%;"></div>
               ${liveDot}
             </div>
             <div class="axis-labels">
