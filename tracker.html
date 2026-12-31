@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v2.20 -->
+<!-- VERSION: v2.21 -->
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
@@ -389,9 +389,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.20</span></h1>
+      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.21</span></h1>
       <div class="sub" id="subtitle">正在连接 GitHub 与 ESPN 实时数据…</div>
-      <div class="ver-meta" id="appVersionMeta">版本 v2.20 · 更新于 2026-12-31 16:01 CST</div>
+      <div class="ver-meta" id="appVersionMeta">版本 v2.21 · 更新于 2026-12-31 16:19 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">一键更新</button>
   </div>
@@ -756,7 +756,7 @@
           const liveEff = Math.max(1.5, Math.min(3.0, live.total / live.livePoss));
           // 回合数收敛快，投篮效率方差大需大幅向赛前预期回归
           const wPace = Math.min(0.70, elapsed * 1.1);
-          const wEff = Math.min(0.45, Math.pow(elapsed, 1.35) * 0.55);
+          const wEff = Math.min(0.15, Math.pow(elapsed, 1.35) * 0.22);
           const blendedPace = wPace * livePace + (1 - wPace) * prePace;
           const blendedEff = wEff * liveEff + (1 - wEff) * preEff;
           blendedRate = Math.max(175, Math.min(275, blendedPace * blendedEff));
@@ -820,7 +820,7 @@
         }
 
         muEff = live.total + remExpected;
-        sigmaEff = Math.max(2.0, baseSigma * Math.sqrt(live.remFrac) * volMult);
+        sigmaEff = Math.max(3.2, baseSigma * Math.pow(live.remFrac, 0.425) * volMult);
         const hw70 = 1.13 * sigmaEff;
         recLow = muEff - hw70;
         recHigh = muEff + hw70;

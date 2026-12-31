@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v1.14 -->
+<!-- VERSION: v1.15 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -389,9 +389,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.14</span></h1>
+      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.15</span></h1>
       <div class="sub" id="subtitle">Connecting to GitHub model & ESPN live data…</div>
-      <div class="ver-meta" id="appVersionMeta">Version v1.14 · Updated 2026-12-31 16:01 CST</div>
+      <div class="ver-meta" id="appVersionMeta">Version v1.15 · Updated 2026-12-31 16:19 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">Refresh</button>
   </div>
@@ -756,7 +756,7 @@
           const liveEff = Math.max(1.5, Math.min(3.0, live.total / live.livePoss));
           // Pace stabilizes faster than shooting efficiency; shrink efficiency strongly toward pregame
           const wPace = Math.min(0.70, elapsed * 1.1);
-          const wEff = Math.min(0.45, Math.pow(elapsed, 1.35) * 0.55);
+          const wEff = Math.min(0.15, Math.pow(elapsed, 1.35) * 0.22);
           const blendedPace = wPace * livePace + (1 - wPace) * prePace;
           const blendedEff = wEff * liveEff + (1 - wEff) * preEff;
           blendedRate = Math.max(175, Math.min(275, blendedPace * blendedEff));
@@ -820,7 +820,7 @@
         }
 
         muEff = live.total + remExpected;
-        sigmaEff = Math.max(2.0, baseSigma * Math.sqrt(live.remFrac) * volMult);
+        sigmaEff = Math.max(3.2, baseSigma * Math.pow(live.remFrac, 0.425) * volMult);
         const hw70 = 1.13 * sigmaEff;
         recLow = muEff - hw70;
         recHigh = muEff + hw70;
