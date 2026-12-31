@@ -281,15 +281,51 @@ def _lookup_player_ppg(player_name: str, player_ppg: dict[str, float]) -> float 
     return None
 
 
+_TEAM_LEADERS_PATH = DATA_DIR / "team_leaders.json"
+_TEAM_LEADERS_CACHE: dict[str, list[dict[str, Any]]] | None = None
+
+
+def _norm_person_key(player_name: str) -> str:
+    """Normalize 'Last,First' or 'First Last' into a canonical ASCII 'first last' key."""
+    import unicodedata
+
+    if not player_name:
+        return ""
+    folded = unicodedata.normalize("NFKD", player_name).encode("ascii", "ignore").decode("ascii").lower()
+    clean = folded.strip(" ,.;:")
+    if "," in clean:
+        last_part, first_part = clean.split(",", 1)
+        last_tok = re.sub(r"[^a-z0-9]", "", last_part)
+        first_tok = re.sub(r"[^a-z0-9]", "", first_part)
+        return f"{first_tok} {last_tok}".strip()
+    tokens = [re.sub(r"[^a-z0-9]", "", t) for t in clean.split()]
+    return " ".join(t for t in tokens if t)
+
+
+def _load_team_leaders_cache() -> dict[str, list[dict[str, Any]]]:
+    global _TEAM_LEADERS_CACHE
+    if _TEAM_LEADERS_CACHE is None:
+        if _TEAM_LEADERS_PATH.exists():
+            try:
+                _TEAM_LEADERS_CACHE = json.loads(_TEAM_LEADERS_PATH.read_text(encoding="utf-8"))
+            except Exception:
+                _TEAM_LEADERS_CACHE = {}
+        else:
+            _TEAM_LEADERS_CACHE = {}
+    return _TEAM_LEADERS_CACHE
+
+
 def parse_injury_pdf_bytes(
     pdf_bytes: bytes,
     source_url: str = "",
     player_ppg: dict[str, float] | None = None,
+    team_leaders: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, InjuryEntry]:
-    """Parse an NBA official injury report PDF into deduplicated, PPG-weighted InjuryEntry records."""
+    """Parse an NBA official injury report PDF into deduplicated, leader-aware InjuryEntry records."""
     import pdfplumber
 
     ppg_map = _load_player_ppg_cache() if player_ppg is None else player_ppg
+    leaders_map = _load_team_leaders_cache() if (team_leaders is None and player_ppg is None) else (team_leaders or {})
 
     full_text_lines: list[str] = []
     with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
@@ -297,8 +333,15 @@ def parse_injury_pdf_bytes(
             text = page.extract_text() or ""
             full_text_lines.extend(text.splitlines())
 
-    # Matchup header pattern: e.g. "12/27/2026 03:30(ET) OKC@HOU ..." or "06:00(ET) BKN@NYK ..."
-    matchup_re = re.compile(r"(?:\d{2}/\d{2}/\d{4}\s+)?\d{2}:\d{2}\(ET\)\s+([A-Z]{2,3})@([A-Z]{2,3})\b")
+    # Match both "01:00(ET) SAS@CHA ..." and same-time rows where NBA omits the repeated time: "MIL@ATL ..."
+    valid_abbrs = frozenset(
+        {
+            "ATL", "BKN", "BOS", "CHA", "CHI", "CLE", "DAL", "DEN", "DET", "GSW",
+            "HOU", "IND", "LAC", "LAL", "MEM", "MIA", "MIL", "MIN", "NOP", "NYK",
+            "OKC", "ORL", "PHI", "PHX", "POR", "SAC", "SAS", "TOR", "UTA", "WAS",
+        }
+    )
+    matchup_re = re.compile(r"\b([A-Z]{2,3})@([A-Z]{2,3})\b")
     out_players: dict[str, list[str]] = {}
     non_gleague_outs: dict[str, list[str]] = {}
     seen_all: dict[str, set[str]] = {}
@@ -312,11 +355,14 @@ def parse_injury_pdf_bytes(
 
         m = matchup_re.search(line)
         if m:
-            current_matchup = f"{m.group(1)} @ {m.group(2)}"
-            out_players.setdefault(current_matchup, [])
-            non_gleague_outs.setdefault(current_matchup, [])
-            seen_all.setdefault(current_matchup, set())
-            seen_core.setdefault(current_matchup, set())
+            away_code, home_code = m.group(1), m.group(2)
+            # Guard against false matches: valid NBA team codes are distinct 3-letter abbreviations
+            if away_code != home_code and away_code in valid_abbrs and home_code in valid_abbrs:
+                current_matchup = f"{away_code} @ {home_code}"
+                out_players.setdefault(current_matchup, [])
+                non_gleague_outs.setdefault(current_matchup, [])
+                seen_all.setdefault(current_matchup, set())
+                seen_core.setdefault(current_matchup, set())
 
         if current_matchup is None:
             continue
@@ -346,15 +392,41 @@ def parse_injury_pdf_bytes(
     for matchup, all_outs in out_players.items():
         core_outs = non_gleague_outs.get(matchup, [])
         missing_ppg = 0.0
+        leaders_out: list[str] = []
+        active_leaders: list[str] = []
         if ppg_map:
+            out_norm_keys = {_norm_person_key(pname) for pname in core_outs}
             for pname in core_outs:
                 matched = _lookup_player_ppg(pname, ppg_map)
                 missing_ppg += matched if matched is not None else 6.0
             missing_ppg = round(missing_ppg, 1)
-            flag = "EXTREME_CORE_OUT" if (missing_ppg >= 35.0 or len(core_outs) >= 6) else "NORMAL"
+
+            if leaders_map and " @ " in matchup:
+                away_code, home_code = [t.strip() for t in matchup.split(" @ ", 1)]
+                for tcode in (away_code, home_code):
+                    t_leaders = leaders_map.get(tcode, [])
+                    top1 = next((x for x in t_leaders if int(x.get("rank", 99)) == 1), None)
+                    if top1:
+                        l_key = _norm_person_key(str(top1.get("name", "")))
+                        l_ppg = float(top1.get("ppg", 0.0))
+                        if l_key in out_norm_keys and l_ppg >= 18.0:
+                            leaders_out.append(f"{tcode}:{top1['name']}({l_ppg:.1f})")
+                        else:
+                            active_leaders.append(f"{tcode}:{top1['name']}")
+
+            if leaders_out or missing_ppg >= 65.0 or (not leaders_map and (missing_ppg >= 35.0 or len(core_outs) >= 6)):
+                flag = "EXTREME_CORE_OUT"
+            else:
+                flag = "NORMAL"
+
             sample_names = ", ".join(core_outs[:5]) if core_outs else "无核心Out"
+            leader_note = ""
+            if leaders_out:
+                leader_note = f", 老大缺阵:{'/'.join(leaders_out)}"
+            elif active_leaders and core_outs:
+                leader_note = f", 双方老大仍在阵({'/'.join(active_leaders)})"
             notes = (
-                f"伤病PDF({len(core_outs)}非G联盟Out/{len(all_outs)}总Out, 缺阵权重~{missing_ppg:.1f}分): "
+                f"伤病PDF({len(core_outs)}非G联盟Out/{len(all_outs)}总Out, 缺阵权重~{missing_ppg:.1f}分{leader_note}): "
                 f"{sample_names}"
             )
         else:

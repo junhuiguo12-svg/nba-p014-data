@@ -1,0 +1,362 @@
+{
+  "ATL": [
+    {
+      "name": "Nickeil Alexander-Walker",
+      "ppg": 20.34,
+      "rank": 1
+    },
+    {
+      "name": "Jalen Johnson",
+      "ppg": 19.67,
+      "rank": 2
+    }
+  ],
+  "BKN": [
+    {
+      "name": "Julius Randle",
+      "ppg": 22.58,
+      "rank": 1
+    },
+    {
+      "name": "Trey Murphy III",
+      "ppg": 16.71,
+      "rank": 2
+    }
+  ],
+  "BOS": [
+    {
+      "name": "Jayson Tatum",
+      "ppg": 27.43,
+      "rank": 1
+    },
+    {
+      "name": "Paul George",
+      "ppg": 18.78,
+      "rank": 2
+    }
+  ],
+  "CHA": [
+    {
+      "name": "Brandon Miller",
+      "ppg": 19.9,
+      "rank": 1
+    },
+    {
+      "name": "Coby White",
+      "ppg": 18.1,
+      "rank": 2
+    }
+  ],
+  "CHI": [
+    {
+      "name": "Norman Powell",
+      "ppg": 20.87,
+      "rank": 1
+    },
+    {
+      "name": "Caleb Wilson",
+      "ppg": 16.0,
+      "rank": 2
+    }
+  ],
+  "CLE": [
+    {
+      "name": "Donovan Mitchell",
+      "ppg": 25.22,
+      "rank": 1
+    },
+    {
+      "name": "James Harden",
+      "ppg": 19.71,
+      "rank": 2
+    }
+  ],
+  "DAL": [
+    {
+      "name": "Cooper Flagg",
+      "ppg": 28.0,
+      "rank": 1
+    },
+    {
+      "name": "Kyrie Irving",
+      "ppg": 19.4,
+      "rank": 2
+    }
+  ],
+  "DEN": [
+    {
+      "name": "Jamal Murray",
+      "ppg": 26.3,
+      "rank": 1
+    },
+    {
+      "name": "Nikola Jokić",
+      "ppg": 23.55,
+      "rank": 2
+    }
+  ],
+  "DET": [
+    {
+      "name": "Cade Cunningham",
+      "ppg": 24.2,
+      "rank": 1
+    },
+    {
+      "name": "Duncan Robinson",
+      "ppg": 15.08,
+      "rank": 2
+    }
+  ],
+  "GSW": [
+    {
+      "name": "Stephen Curry",
+      "ppg": 28.42,
+      "rank": 1
+    },
+    {
+      "name": "Yaxel Lendeborg",
+      "ppg": 18.44,
+      "rank": 2
+    }
+  ],
+  "HOU": [
+    {
+      "name": "Alperen Sengun",
+      "ppg": 22.97,
+      "rank": 1
+    },
+    {
+      "name": "Kevin Durant",
+      "ppg": 21.31,
+      "rank": 2
+    }
+  ],
+  "IND": [
+    {
+      "name": "Pascal Siakam",
+      "ppg": 22.0,
+      "rank": 1
+    },
+    {
+      "name": "Tyrese Haliburton",
+      "ppg": 19.88,
+      "rank": 2
+    }
+  ],
+  "LAC": [
+    {
+      "name": "Darius Garland",
+      "ppg": 18.89,
+      "rank": 1
+    },
+    {
+      "name": "Brandon Ingram",
+      "ppg": 16.2,
+      "rank": 2
+    }
+  ],
+  "LAL": [
+    {
+      "name": "Luka Dončić",
+      "ppg": 36.15,
+      "rank": 1
+    },
+    {
+      "name": "Austin Reaves",
+      "ppg": 25.44,
+      "rank": 2
+    }
+  ],
+  "MEM": [
+    {
+      "name": "Ty Jerome",
+      "ppg": 21.89,
+      "rank": 1
+    },
+    {
+      "name": "Cedric Coward",
+      "ppg": 17.79,
+      "rank": 2
+    }
+  ],
+  "MIA": [
+    {
+      "name": "Giannis Antetokounmpo",
+      "ppg": 26.71,
+      "rank": 1
+    },
+    {
+      "name": "Bam Adebayo",
+      "ppg": 19.36,
+      "rank": 2
+    }
+  ],
+  "MIL": [
+    {
+      "name": "Tyler Herro",
+      "ppg": 20.64,
+      "rank": 1
+    },
+    {
+      "name": "Jaime Jaquez Jr.",
+      "ppg": 14.75,
+      "rank": 2
+    }
+  ],
+  "MIN": [
+    {
+      "name": "LaMelo Ball",
+      "ppg": 18.81,
+      "rank": 1
+    },
+    {
+      "name": "Ayo Dosunmu",
+      "ppg": 17.62,
+      "rank": 2
+    }
+  ],
+  "NOP": [
+    {
+      "name": "Zion Williamson",
+      "ppg": 22.16,
+      "rank": 1
+    },
+    {
+      "name": "Michael Porter Jr.",
+      "ppg": 19.03,
+      "rank": 2
+    }
+  ],
+  "NYK": [
+    {
+      "name": "Jalen Brunson",
+      "ppg": 25.66,
+      "rank": 1
+    },
+    {
+      "name": "Karl-Anthony Towns",
+      "ppg": 21.19,
+      "rank": 2
+    }
+  ],
+  "OKC": [
+    {
+      "name": "Shai Gilgeous-Alexander",
+      "ppg": 31.03,
+      "rank": 1
+    },
+    {
+      "name": "Ajay Mitchell",
+      "ppg": 17.16,
+      "rank": 2
+    }
+  ],
+  "ORL": [
+    {
+      "name": "Franz Wagner",
+      "ppg": 24.7,
+      "rank": 1
+    },
+    {
+      "name": "Desmond Bane",
+      "ppg": 19.26,
+      "rank": 2
+    }
+  ],
+  "PHI": [
+    {
+      "name": "Tyrese Maxey",
+      "ppg": 24.76,
+      "rank": 1
+    },
+    {
+      "name": "Jaylen Brown",
+      "ppg": 20.59,
+      "rank": 2
+    }
+  ],
+  "PHX": [
+    {
+      "name": "Devin Booker",
+      "ppg": 27.09,
+      "rank": 1
+    },
+    {
+      "name": "Dillon Brooks",
+      "ppg": 17.33,
+      "rank": 2
+    }
+  ],
+  "POR": [
+    {
+      "name": "Deni Avdija",
+      "ppg": 22.94,
+      "rank": 1
+    },
+    {
+      "name": "Damian Lillard",
+      "ppg": 21.05,
+      "rank": 2
+    }
+  ],
+  "SAC": [
+    {
+      "name": "Darius Acuff Jr.",
+      "ppg": 24.65,
+      "rank": 1
+    },
+    {
+      "name": "Zach LaVine",
+      "ppg": 19.17,
+      "rank": 2
+    }
+  ],
+  "SAS": [
+    {
+      "name": "Victor Wembanyama",
+      "ppg": 31.71,
+      "rank": 1
+    },
+    {
+      "name": "Dylan Harper",
+      "ppg": 19.07,
+      "rank": 2
+    }
+  ],
+  "TOR": [
+    {
+      "name": "Scottie Barnes",
+      "ppg": 28.05,
+      "rank": 1
+    },
+    {
+      "name": "RJ Barrett",
+      "ppg": 20.63,
+      "rank": 2
+    }
+  ],
+  "UTA": [
+    {
+      "name": "Keyonte George",
+      "ppg": 20.21,
+      "rank": 1
+    },
+    {
+      "name": "Lauri Markkanen",
+      "ppg": 18.78,
+      "rank": 2
+    }
+  ],
+  "WAS": [
+    {
+      "name": "Anthony Davis",
+      "ppg": 24.22,
+      "rank": 1
+    },
+    {
+      "name": "Kyshawn George",
+      "ppg": 17.58,
+      "rank": 2
+    }
+  ]
+}
