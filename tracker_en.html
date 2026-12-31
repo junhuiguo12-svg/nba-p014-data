@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v1.1 -->
+<!-- VERSION: v1.2 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -232,21 +232,26 @@
     }
     .factor-grid {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 6px;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 5px;
     }
     .factor {
       background: #fff;
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 5px 6px;
+      padding: 5px 4px;
       text-align: center;
+      min-width: 0;
     }
-    .factor .f-label { font-size: 10px; color: var(--muted); }
+    .factor .f-label { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .factor .f-val { font-size: 11px; font-weight: 700; margin-top: 2px; color: #0f172a; }
     .factor .f-sub { font-size: 10px; font-weight: 600; margin-top: 2px; color: #2563eb; }
     .factor.warn { background: #fee2e2; border-color: #fca5a5; }
     .factor.warn .f-val, .factor.warn .f-sub { color: #b91c1c; }
+    .trend-arrows { display: inline-flex; align-items: center; justify-content: center; gap: 3px; font-size: 13px; font-weight: 800; line-height: 1.1; }
+    .trend-up { color: #16a34a; }
+    .trend-flat { color: #64748b; }
+    .trend-down { color: #dc2626; }
     .meta-row {
       display: flex;
       justify-content: space-between;
@@ -319,9 +324,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.1</span></h1>
+      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.2</span></h1>
       <div class="sub" id="subtitle">Connecting to GitHub model & ESPN live data…</div>
-      <div class="ver-meta" id="appVersionMeta">Version v1.1 · Updated 2026-12-30 22:45 CST</div>
+      <div class="ver-meta" id="appVersionMeta">Version v1.2 · Updated 2026-12-30 23:11 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">Refresh</button>
   </div>
@@ -570,6 +575,28 @@
             }
           });
         if (liveOddsTasks.length) await Promise.all(liveOddsTasks);
+
+        // Fetch scoring play-by-play from ESPN summary API to compute last 3 equal-interval trend arrows
+        const pbpTasks = Object.values(liveMap)
+          .filter(item => item.eventId && (item.state === "in" || item.state === "post"))
+          .map(async (item) => {
+            try {
+              const url = `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${item.eventId}&t=${Date.now()}`;
+              const r = await fetch(url, { cache: "no-store" });
+              if (!r.ok) return;
+              const sum = await r.json();
+              const plays = sum.plays || [];
+              item.scoringPlays = plays
+                .filter(pl => pl && pl.scoringPlay && Number(pl.scoreValue || 0) > 0)
+                .map(pl => ({
+                  t: parseElapsedMinutes(Number(pl.period?.number || 1), String(pl.clock?.displayValue || "0:00")),
+                  pts: Number(pl.scoreValue || 0)
+                }));
+            } catch (err) {
+              console.warn("PBP trend fetch failed:", item.away, item.home, err);
+            }
+          });
+        if (pbpTasks.length) await Promise.all(pbpTasks);
         liveOk = true;
       } catch (e) { console.warn(e); }
 
@@ -826,6 +853,65 @@
       return `<img class="${cls}" src="${url}" alt="${safe}" title="${safe}" loading="lazy" onerror="this.replaceWith(document.createTextNode('${safe}'))" />`;
     }
 
+    function parseElapsedMinutes(period, clockStr) {
+      let minsLeft = 12;
+      const s = String(clockStr || "0:00");
+      if (s.includes(":")) {
+        const [m, sec] = s.split(":").map(Number);
+        minsLeft = (m || 0) + (sec || 0) / 60;
+      } else {
+        minsLeft = (parseFloat(s) || 0) / 60;
+      }
+      if (period <= 4) {
+        return Math.max(0, (period - 1) * 12 + (12 - minsLeft));
+      }
+      return Math.max(48, 48 + (period - 5) * 5 + (5 - minsLeft));
+    }
+
+    function computeScoringTrend(live, baseCenter, isEn) {
+      const empty = {
+        html: `<span class="trend-flat">-</span><span class="trend-flat">-</span><span class="trend-flat">-</span>`,
+        sub: "--",
+        title: "Insufficient play-by-play data"
+      };
+      const plays = live?.scoringPlays;
+      if (!plays || !plays.length) return empty;
+
+      const curElapsed = live.state === "post"
+        ? Math.max(48, ...plays.map(x => x.t))
+        : (live.period <= 4
+            ? Math.max(0, (live.period - 1) * 12 + (12 - (live.minsLeftInPeriod ?? 12)))
+            : Math.max(48, 48 + (live.period - 5) * 5 + (5 - (live.minsLeftInPeriod ?? 5))));
+
+      if (curElapsed < 3) return empty;
+
+      let segLen = 3;
+      if (curElapsed < 6) segLen = 1;
+      else if (curElapsed < 9) segLen = 2;
+
+      const pts = [0, 0, 0];
+      const start = curElapsed - 3 * segLen;
+      for (const pl of plays) {
+        if (pl.t >= start && pl.t <= curElapsed + 0.01) {
+          const idx = Math.min(2, Math.max(0, Math.floor((pl.t - start) / segLen)));
+          pts[idx] += pl.pts;
+        }
+      }
+
+      const expected = ((baseCenter || 225) / 48) * segLen;
+      const thresh = Math.max(1.5, expected * 0.14);
+
+      const arrowsHtml = pts.map(val => {
+        if (val >= expected + thresh) return `<span class="trend-up">↑</span>`;
+        if (val <= expected - thresh) return `<span class="trend-down">↓</span>`;
+        return `<span class="trend-flat">→</span>`;
+      }).join("");
+
+      const sub = `${segLen}m seg`;
+      const title = `Last 3 x ${segLen}m pts: ${pts.map(Math.round).join(" → ")} (baseline ${Math.round(expected)}/${segLen}m)`;
+      return { html: arrowsHtml, sub, title };
+    }
+
     function render() {
       const list = document.getElementById("trackerList");
       const kpiCount = document.getElementById("kpiCount");
@@ -871,6 +957,8 @@
           const paceVal = live.paceProj ? Math.round(live.paceProj) : live.total;
           const dkVal = live.dkTotal != null ? Math.round(live.dkTotal) : null;
           const paceDiffWarn = live.state === "in" && dkVal != null && Math.abs(paceVal - dkVal) >= 5;
+          const baseCenterTrend = (p.formula_center != null) ? p.formula_center : p.mu;
+          const trend = computeScoringTrend(live, baseCenterTrend, true);
           scoreBox = `
             <div class="score-box">
               <div class="score-main">
@@ -886,6 +974,11 @@
                 <div class="factor"><div class="f-label">Margin</div><div class="f-val">${live.diff}</div></div>
                 <div class="factor"><div class="f-label">3P% (A/H)</div><div class="f-val">${live.threeStr}</div></div>
                 <div class="factor"><div class="f-label">FG% (A/H)</div><div class="f-val">${live.fgStr}</div></div>
+                <div class="factor" title="${trend.title}">
+                  <div class="f-label">Trending</div>
+                  <div class="f-val trend-arrows">${trend.html}</div>
+                  <div class="f-sub" style="color:var(--muted);">${trend.sub}</div>
+                </div>
               </div>
             </div>
           `;
