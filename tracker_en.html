@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v1.6 -->
+<!-- VERSION: v1.7 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -166,6 +166,39 @@
       white-space: nowrap;
     }
     .combo-item:hover, .combo-item.active { background: #eff6ff; }
+    .combo-item.tier-top { background: #ecfdf5; border-left: 4px solid #10b981; }
+    .combo-item.tier-top:hover, .combo-item.tier-top.active { background: #d1fae5; }
+    .combo-item.tier-fast { background: #fffbeb; border-left: 4px solid #f59e0b; }
+    .combo-item.tier-fast:hover, .combo-item.tier-fast.active { background: #fef3c7; }
+    .combo-item.tier-caution { background: #fef2f2; border-left: 4px solid #ef4444; }
+    .combo-item.tier-caution:hover, .combo-item.tier-caution.active { background: #fee2e2; }
+    .combo-item.tier-normal { border-left: 4px solid transparent; }
+    .card.tier-top { border-left: 4px solid #10b981; background: linear-gradient(180deg, #f0fdf4 0%, #ffffff 42px); }
+    .card.tier-fast { border-left: 4px solid #f59e0b; background: linear-gradient(180deg, #fffbeb 0%, #ffffff 42px); }
+    .card.tier-caution { border-left: 4px solid #ef4444; background: linear-gradient(180deg, #fef2f2 0%, #ffffff 42px); }
+    .tier-pill {
+      display: inline-flex;
+      align-items: center;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .tier-pill.top { background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; }
+    .tier-pill.fast { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+    .tier-pill.caution { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+    .tier-pill.normal { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+    .tier-legend {
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
     .game-head {
       display: flex;
       justify-content: space-between;
@@ -324,9 +357,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.6</span></h1>
+      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.7</span></h1>
       <div class="sub" id="subtitle">Connecting to GitHub model & ESPN live data…</div>
-      <div class="ver-meta" id="appVersionMeta">Version v1.6 · Updated 2026-12-31 00:51 CST</div>
+      <div class="ver-meta" id="appVersionMeta">Version v1.7 · Updated 2026-12-31 09:11 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">Refresh</button>
   </div>
@@ -371,6 +404,11 @@
     <div style="display:flex; gap:8px;">
       <button class="btn" style="flex:1;" onclick="addEntry()">Add to Tracker</button>
       <button class="btn btn-outline" onclick="clearEntries()">Clear All</button>
+    </div>
+    <div class="tier-legend">
+      <span class="tier-pill top">★ Top</span><span>Healthy + Low Pace/Edge</span>
+      <span class="tier-pill fast">⚡ Fast</span><span>Pace&gt;100.6</span>
+      <span class="tier-pill caution">⚠ Injury</span><span>Extreme core out</span>
     </div>
     <div class="status" id="fetchStatus">Sources: GitHub Model + ESPN Live Odds (America/Chicago CST)</div>
   </div>
@@ -772,6 +810,22 @@
       }
     }
 
+    function classifyGameTier(p) {
+      const inj = String(p?.injury_flag || "NORMAL");
+      const pace = p?.pace10 != null ? Number(p.pace10) : null;
+      const edge = p?.best_edge != null ? Number(p.best_edge) : null;
+      if (inj === "EXTREME_CORE_OUT") {
+        return { key: "caution", rank: 3, label: "⚠ Injury" };
+      }
+      if ((pace != null && pace < 99.0) || (edge != null && edge >= 0.05)) {
+        return { key: "top", rank: 0, label: "★ Top" };
+      }
+      if (pace != null && pace > 100.6) {
+        return { key: "fast", rank: 2, label: "⚡ Fast" };
+      }
+      return { key: "normal", rank: 1, label: "Std" };
+    }
+
     function formatMatchupLabelHtml(p) {
       const live = liveMap[p.matchup];
       const timeTag = live?.tipoffCST ? `<span>${live.tipoffCST} ·</span>` : "";
@@ -779,7 +833,8 @@
       const aLogo = renderTeamLogo(awayAbbr, live?.awayLogo, "team-logo-sm");
       const hLogo = renderTeamLogo(homeAbbr, live?.homeLogo, "team-logo-sm");
       const c = (p.formula_center != null) ? p.formula_center : p.mu;
-      return `${timeTag}${aLogo}<span class="vs-at">@</span>${hLogo}<span>(μ=${Math.round(c)})</span>`;
+      const tier = classifyGameTier(p);
+      return `<span class="tier-pill ${tier.key}">${tier.label}</span>${timeTag}${aLogo}<span class="vs-at">@</span>${hLogo}<span>(μ=${Math.round(c)})</span>`;
     }
 
     function toggleMatchupMenu(ev) {
@@ -820,11 +875,18 @@
         menu.innerHTML = "";
         return;
       }
+      const sorted = [...predictions].sort((a, b) => {
+        const ra = classifyGameTier(a).rank;
+        const rb = classifyGameTier(b).rank;
+        if (ra !== rb) return ra - rb;
+        return (b.best_edge ?? -1) - (a.best_edge ?? -1);
+      });
       const prev = sel.value;
-      const chosen = (prev && predictions.some(p => p.matchup === prev)) ? prev : predictions[0].matchup;
-      menu.innerHTML = predictions.map(p => {
+      const chosen = (prev && sorted.some(p => p.matchup === prev)) ? prev : sorted[0].matchup;
+      menu.innerHTML = sorted.map(p => {
+        const tier = classifyGameTier(p);
         const activeCls = p.matchup === chosen ? " active" : "";
-        return `<div class="combo-item${activeCls}" data-matchup="${p.matchup}" onclick="selectMatchup('${p.matchup}')">${formatMatchupLabelHtml(p)}</div>`;
+        return `<div class="combo-item tier-${tier.key}${activeCls}" data-matchup="${p.matchup}" onclick="selectMatchup('${p.matchup}')">${formatMatchupLabelHtml(p)}</div>`;
       }).join("");
       selectMatchup(chosen);
     }
@@ -1040,10 +1102,12 @@
         })();
         const diffNoteHtml = `<div style="margin-top:4px;color:#475569;">Note: ${diffNoteEn}</div>`;
 
+        const tier = classifyGameTier(p);
         return `
-          <div class="card">
+          <div class="card tier-${tier.key}">
             <div class="game-head">
               <div class="head-left">
+                <span class="tier-pill ${tier.key}">${tier.label}</span>
                 <span class="matchup" title="${e.matchup}">${awayLogoHtml}<span class="vs-at">@</span>${homeLogoHtml}</span>${pillHtml}
                 <button class="remove-btn" onclick="removeEntry('${e.matchup}')">Remove</button>
               </div>
