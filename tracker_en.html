@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v1.8 -->
+<!-- VERSION: v1.9 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -357,9 +357,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.8</span></h1>
+      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.9</span></h1>
       <div class="sub" id="subtitle">Connecting to GitHub model & ESPN live data…</div>
-      <div class="ver-meta" id="appVersionMeta">Version v1.8 · Updated 2026-12-31 09:25 CST</div>
+      <div class="ver-meta" id="appVersionMeta">Version v1.9 · Updated 2026-12-31 09:32 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">Refresh</button>
   </div>
@@ -517,7 +517,10 @@
       } catch (e) { console.warn(e); }
 
       try {
-        const res = await fetch(`${ESPN_URL}?t=${Date.now()}`, { cache: "no-store" });
+        const espnDateParam = /^\d{4}-\d{2}-\d{2}$/.test(slateDate)
+          ? `dates=${slateDate.replace(/-/g, "")}&`
+          : "";
+        const res = await fetch(`${ESPN_URL}?${espnDateParam}t=${Date.now()}`, { cache: "no-store" });
         if (!res.ok) throw new Error(`ESPN HTTP ${res.status}`);
         const espn = await res.json();
         liveMap = {};
@@ -827,9 +830,26 @@
       return { key: "normal", rank: 1, label: "Std" };
     }
 
+    function getTipoffInfo(p) {
+      const live = liveMap[p.matchup];
+      if (live?.tipoffMs) {
+        return { ms: live.tipoffMs, label: live.tipoffCST || "" };
+      }
+      const raw = String(p?.tipoff_cst || "");
+      const m = raw.match(/(\d{4}-\d{2}-\d{2})\s+(\d{1,2}):(\d{2})/);
+      if (m) {
+        const hh = m[2].padStart(2, "0");
+        const mm = m[3];
+        const ms = Date.parse(`${m[1]}T${hh}:${mm}:00-06:00`);
+        return { ms: isNaN(ms) ? Number.MAX_SAFE_INTEGER : ms, label: `${hh}:${mm}` };
+      }
+      return { ms: Number.MAX_SAFE_INTEGER, label: "" };
+    }
+
     function formatMatchupLabelHtml(p) {
       const live = liveMap[p.matchup];
-      const timeTag = live?.tipoffCST ? `<span>${live.tipoffCST} ·</span>` : "";
+      const tip = getTipoffInfo(p);
+      const timeTag = tip.label ? `<span>${tip.label} ·</span>` : "";
       const [awayAbbr, homeAbbr] = String(p.matchup || "").split("@").map(s => s.trim());
       const aLogo = renderTeamLogo(awayAbbr, live?.awayLogo, "team-logo-sm");
       const hLogo = renderTeamLogo(homeAbbr, live?.homeLogo, "team-logo-sm");
@@ -877,8 +897,8 @@
         return;
       }
       const sorted = [...predictions].sort((a, b) => {
-        const ta = liveMap[a.matchup]?.tipoffMs ?? Number.MAX_SAFE_INTEGER;
-        const tb = liveMap[b.matchup]?.tipoffMs ?? Number.MAX_SAFE_INTEGER;
+        const ta = getTipoffInfo(a).ms;
+        const tb = getTipoffInfo(b).ms;
         if (ta !== tb) return ta - tb;
         const ra = classifyGameTier(a).rank;
         const rb = classifyGameTier(b).rank;

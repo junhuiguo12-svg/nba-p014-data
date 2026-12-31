@@ -376,6 +376,7 @@ def score_slate_probabilities(
                 "game_id": gid,
                 "date": str(g["date"]),
                 "matchup": str(g["matchup"]),
+                "tipoff_cst": str(g.get("tipoff_cst") or ""),
                 "mu_ridge": float(pred["mu_ridge"]),
                 "mu_lgb": float(pred["mu_lgb"]),
                 "mu": mu,
