@@ -15,7 +15,6 @@ from scripts.config import (
     DEFAULT_COMPARE_HALF_WIDTHS,
     DEFAULT_HALF_WIDTH,
     EXTREME_INJURY_FLAGS,
-    FROZEN_LIVE_BALANCE_USD,
     Z_70_PERCENT,
 )
 from scripts.store import fetch_games, get_connection
@@ -288,7 +287,6 @@ def run_calibration(
 
     return {
         "stats_only_mode": True,
-        "frozen_live_balance_usd": FROZEN_LIVE_BALANCE_USD,
         "date_filter": date or "ALL",
         "default_half_width": half_width,
         "excluded_extreme_injury_count": excluded_count,
@@ -307,7 +305,7 @@ def format_calibration_text(result: dict[str, Any]) -> str:
     ms = result.get("model_status", {})
     lines = [
         "=== NBA P-014 全场比分范围纯统计校准报告 ===",
-        f"模式: 纯统计校准 (实盘冻结余额: ${result['frozen_live_balance_usd']:.2f})",
+        "模式: 纯统计学习与校准",
         f"当前模型: {ms.get('active_version', 'v0-baseline')} | "
         f"已结算 {ms.get('settled_count', 0)} 场 (距下次每15场自动迭代还差 {ms.get('games_until_next_update', 15)} 场)",
         f"样本范围: {result['date_filter']} | 默认半宽: ±{result['default_half_width']:.1f} (全宽 {result['default_half_width'] * 2:.1f})",

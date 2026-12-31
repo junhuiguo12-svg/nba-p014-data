@@ -19,7 +19,6 @@ from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from scripts.config import FROZEN_LIVE_BALANCE_USD
 from scripts.features import (
     MODEL_FEATURE_COLUMNS,
     build_feature_matrix,
@@ -368,7 +367,6 @@ def evaluate_time_series_cv(
     y_all = oof_df["actual_total"].to_numpy(dtype=float)
     summary = {
         "stats_only_mode": True,
-        "frozen_live_balance_usd": FROZEN_LIVE_BALANCE_USD,
         "student_t_df": df,
         "lgb_weight": lgb_weight,
         "oof_games": int(len(oof_df)),

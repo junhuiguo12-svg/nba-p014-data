@@ -12,7 +12,6 @@ DEFAULT_DASHBOARD_PNG_PATH = REPORTS_DIR / "nba_p014_dashboard.png"
 
 # Hard constraints
 STATS_ONLY_MODE = True
-FROZEN_LIVE_BALANCE_USD = 972.57  # Frozen historical balance; never modified
 
 # Prediction & calibration parameters
 DEFAULT_HALF_WIDTH = 18.5  # Total range width = 37.0 points

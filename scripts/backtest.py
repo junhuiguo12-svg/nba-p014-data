@@ -15,7 +15,6 @@ from scripts.config import (
     DB_PATH,
     DEFAULT_HALF_WIDTH,
     EXTREME_INJURY_FLAGS,
-    FROZEN_LIVE_BALANCE_USD,
     TARGET_HIT_RATE,
     Z_70_PERCENT,
 )
@@ -173,7 +172,7 @@ def analyze_entry_signal(
             expected_wr = hist_hr if hist_n > 0 else target_hit_rate
             plan = (
                 f"模拟买入区间 [{p_low:.1f}, {p_high:.1f}]（含 B2B 疲劳修正中枢 {p_center:.1f}，半宽 ±{p_hw:.1f}），"
-                f"目标胜率 ≥ 70%（纯统计，冻结余额 ${FROZEN_LIVE_BALANCE_USD:.2f}）。"
+                f"目标胜率 ≥ 70%（纯统计学习模式）。"
             )
         else:
             signal = "SKIP_BELOW_70"
@@ -257,7 +256,6 @@ def run_daily_backtest(
 
         result = {
             "stats_only_mode": True,
-            "frozen_live_balance_usd": FROZEN_LIVE_BALANCE_USD,
             "target_hit_rate": target_hit_rate,
             "model_version": active_params.version,
             "target_date": target_date or "NONE",
@@ -297,7 +295,7 @@ def format_backtest_text(result: dict[str, Any]) -> str:
     ov = result["overall"]
     lines = [
         "=== NBA P-014 每日自动回测与 ≥70% 胜率买入策略分析 ===",
-        f"模式: 纯统计模拟 (冻结实盘余额: ${result['frozen_live_balance_usd']:.2f}) | 模型: {result['model_version']}",
+        f"模式: 纯统计学习模拟 | 模型: {result['model_version']}",
         f"全量回测: 基准 {ov['hits']}/{ov['count']} ({ov['hit_rate']*100:.1f}%) | "
         f"自适应 {ov['adaptive_hits']}/{ov['count']} ({ov['adaptive_hit_rate']*100:.1f}%) | MAE {ov['mae']:.2f}",
         "",

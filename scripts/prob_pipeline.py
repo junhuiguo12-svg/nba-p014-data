@@ -1,6 +1,6 @@
 """Daily bridge connecting ProbabilisticNBATotalModel to the NBA P-014 SQLite pipeline.
 
-Pure-statistics mode only: never places trades or touches frozen balances.
+Pure-statistics mode only: for statistical learning and calibration.
 """
 
 from __future__ import annotations

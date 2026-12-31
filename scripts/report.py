@@ -297,7 +297,7 @@ def generate_html_report(
     <div class="meta">版本: {report_ver} ({report_ver_ts}) | 生成时间: {now_cst} | 筛选日期: {html.escape(date or 'ALL')}</div>
   </div>
   <div class="banner">
-    <strong>硬约束声明：</strong> 纯统计校准模式（不做实盘买卖与资金扣减，历史实盘余额 <strong>${cal['frozen_live_balance_usd']:.2f}</strong> 冻结不动）。默认预测区间：Consensus ±{half_width:.1f}（目标命中率 70%）。
+    <strong>模式声明：</strong> 纯统计学习与校准模式（仅供统计研究，不涉及任何实盘交易或资金）。默认预测区间：Consensus ±{half_width:.1f}（目标命中率 70%）。
   </div>
 
   <div class="grid">
@@ -418,7 +418,7 @@ def generate_dashboard_png(
     ax_kpi.text(
         0.5,
         7.3,
-        f"Stats-Only Mode (Frozen Live Balance: ${overall_cal['frozen_live_balance_usd']:.2f})  |  "
+        f"Statistical Learning Mode Only  |  "
         f"Range: Consensus +/-{half_width:.1f}  |  Generated: {now_cst}",
         fontsize=9.5,
         color="#475569",

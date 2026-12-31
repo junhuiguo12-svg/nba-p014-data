@@ -1,6 +1,6 @@
 """Chronological backtest comparing market closing lines, pure-stat model, and residual model.
 
-Pure-statistics mode only: never places trades or touches frozen balances.
+Pure-statistics mode only: for statistical learning and evaluation.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from scripts.config import DATA_DIR, DEFAULT_HALF_WIDTH, FROZEN_LIVE_BALANCE_USD
+from scripts.config import DATA_DIR, DEFAULT_HALF_WIDTH
 from scripts.features import MODEL_FEATURE_COLUMNS, build_feature_matrix
 from scripts.prob_model import ProbabilisticNBATotalModel
 from scripts.prob_pipeline import pace10_half_width
@@ -174,7 +174,6 @@ def run_closing_line_backtest(
 
     summary: dict[str, Any] = {
         "stats_only_mode": True,
-        "frozen_live_balance_usd": FROZEN_LIVE_BALANCE_USD,
         "source_csv": str(csv_path),
         "total_games_with_close": int(len(feat_df)),
         "oof_games": int(len(oof)),
@@ -195,7 +194,7 @@ def run_closing_line_backtest(
 def format_line_backtest_text(summary: dict[str, Any]) -> str:
     lines = [
         "=== NBA P-014 真实收盘盘口回测与残差建模对比 ===",
-        f"模式: 纯统计回测 (冻结实盘余额: ${summary['frozen_live_balance_usd']:.2f})",
+        "模式: 纯统计学习回测",
         f"样本: OOF {summary['oof_games']} 场 (总计 {summary['total_games_with_close']} 场含收盘线) | 验证区间: {summary['val_range']}",
         "",
         "[模型整体对比 (5折严格时间切分)]",
