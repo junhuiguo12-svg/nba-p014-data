@@ -94,7 +94,7 @@ class ProbabilisticNBATotalModel:
     def __init__(
         self,
         df: float = 6.0,
-        lgb_weight: float = 0.15,
+        lgb_weight: float = 0.10,
         quantiles: tuple[float, ...] = DEFAULT_QUANTILES,
         half_life_seasons: float = 2.0,
         min_sigma: float = 7.5,

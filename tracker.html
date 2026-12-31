@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v2.11 -->
+<!-- VERSION: v2.12 -->
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
@@ -324,9 +324,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.11</span></h1>
+      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.12</span></h1>
       <div class="sub" id="subtitle">正在连接 GitHub 与 ESPN 实时数据…</div>
-      <div class="ver-meta" id="appVersionMeta">版本 v2.11 · 更新于 2026-12-31 00:29 CST</div>
+      <div class="ver-meta" id="appVersionMeta">版本 v2.12 · 更新于 2026-12-31 00:51 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">一键更新</button>
   </div>
@@ -637,7 +637,7 @@
       const baseHW = (p.formula_half_width != null)
         ? p.formula_half_width
         : ((p.pace10 != null)
-            ? (p.pace10 < 99.0 ? 17.7 : (p.pace10 <= 100.6 ? 19.5 : 20.6))
+            ? (p.pace10 < 99.0 ? 18.2 : (p.pace10 <= 100.6 ? 19.5 : 20.2))
             : 1.13 * p.sigma);
 
       const baseSigma = baseHW / 1.13;
@@ -688,13 +688,14 @@
           }
         }
 
-        // 第 2 层：平滑打花降速折损（Continuous Blowout Penalty）
+        // 第 2 层：平滑打花降速折损（PBP实证校准：effMargin>14启动，满额-2.5分，上半场0.5x衰减）
         const effMargin = (live.liveSpread != null && !isNaN(live.liveSpread))
           ? Math.max(live.diff * 0.65 + live.liveSpread * 0.35, live.liveSpread)
           : live.diff;
-        const pBlowout = Math.max(0, Math.min(1, (effMargin - 10) / 15));
+        const pBlowout = Math.max(0, Math.min(1, (effMargin - 14) / 14));
         if (pBlowout > 0.02) {
-          const blowoutPenalty = pBlowout * 5.5 * Math.min(1, live.remFrac * 1.5);
+          const halfFactor = elapsed < 0.5 ? 0.5 : 1.0;
+          const blowoutPenalty = pBlowout * 2.5 * Math.min(1, live.remFrac * 1.5) * halfFactor;
           remExpected -= blowoutPenalty;
           const basisLabel = (live.liveSpread != null && !isNaN(live.liveSpread))
             ? `Spread=${Math.round(live.liveSpread)}/分差${live.diff}`
@@ -702,20 +703,20 @@
           adjNotes.push(`打花预期${Math.round(pBlowout * 100)}%(${basisLabel}, -${Math.round(blowoutPenalty)}分)`);
         }
 
-        // 第 3 层：末节胶着战术犯规加成（Close-Game Foul Boost）
-        if (live.period === 4 && live.minsLeftInPeriod != null && live.minsLeftInPeriod <= 4 && live.diff <= 6) {
-          const timeFactor = Math.max(0, Math.min(1, (4 - live.minsLeftInPeriod) / 2.5));
-          const marginFactor = Math.max(0.25, 1 - live.diff / 8);
-          const foulBoost = (2.0 + 2.0 * timeFactor) * marginFactor;
+        // 第 3 层：末节胶着战术犯规加成（PBP实证校准：diff 3-8 为峰值 +2.6分，diff 0-2 为 +1.7分）
+        if (live.period === 4 && live.minsLeftInPeriod != null && live.minsLeftInPeriod <= 4 && live.diff <= 9) {
+          const timeFactor = Math.max(0.35, Math.min(1, (4 - live.minsLeftInPeriod) / 2.0));
+          const marginBase = (live.diff <= 2) ? 1.7 : (live.diff <= 8 ? 2.6 : 1.8);
+          const foulBoost = marginBase * timeFactor;
           remExpected += foulBoost;
           volMult *= 1.08;
-          adjNotes.push(`末节焦灼犯规加成(+${Math.round(foulBoost)}分)`);
+          adjNotes.push(`末节犯规加成(+${Math.round(foulBoost)}分)`);
         }
 
-        // 第 4 层：Q4 末段胶着加时赛双峰风险（OT Mixture Risk）
-        if (live.period === 4 && live.minsLeftInPeriod != null && live.minsLeftInPeriod <= 3 && live.diff <= 4) {
-          pOT = Math.max(0.05, Math.min(0.28, (0.28 - live.diff * 0.045) * (1 - live.minsLeftInPeriod / 4)));
-          adjNotes.push(`加时风险${Math.round(pOT * 100)}%(+22分)`);
+        // 第 4 层：Q4 末段胶着加时赛双峰风险（PBP实证校准：diff<=6，上限20%，+24分）
+        if (live.period === 4 && live.minsLeftInPeriod != null && live.minsLeftInPeriod <= 3 && live.diff <= 6) {
+          pOT = Math.max(0.02, Math.min(0.20, (0.20 - live.diff * 0.026) * (1 - live.minsLeftInPeriod / 4)));
+          adjNotes.push(`加时风险${Math.round(pOT * 100)}%(+24分)`);
         }
 
         muEff = live.total + remExpected;
@@ -971,7 +972,7 @@
         const proj = computeDynamicProjection(p, live);
         const prob = (proj.pOT > 0)
           ? (1 - proj.pOT) * intervalProb(e.low, e.high, proj.muEff, proj.sigmaEff)
-            + proj.pOT * intervalProb(e.low, e.high, proj.muEff + 22, Math.max(proj.sigmaEff, 7.5))
+            + proj.pOT * intervalProb(e.low, e.high, proj.muEff + 24, Math.max(proj.sigmaEff, 8.4))
           : intervalProb(e.low, e.high, proj.muEff, proj.sigmaEff);
         const advice = buildAdvice(e, proj, prob, live);
 

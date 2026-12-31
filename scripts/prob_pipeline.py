@@ -41,12 +41,35 @@ _EXTRA_PROB_COLUMNS: tuple[tuple[str, str], ...] = (
 
 
 def pace10_half_width(pace10: float) -> float:
-    """Empirical 70% interval half-width by expected Pace10 tier."""
+    """Empirical 70% interval half-width by expected Pace10 tier (OOF-calibrated)."""
     if pace10 < 99.0:
-        return 17.7
+        return 18.2
     if pace10 <= 100.6:
         return 19.5
-    return 20.6
+    return 20.2
+
+
+def _fit_recent_formula_coefs(
+    hist_feat: pd.DataFrame,
+    max_games: int = 1800,
+) -> tuple[float, float, float]:
+    """Fit time-decayed 2-feature (Pace10, TotalRtg10) formula on recent ~1.5 seasons to remove season drift."""
+    from sklearn.linear_model import Ridge
+
+    cols = ["expected_pace_10", "expected_total_rtg_10", "actual_total"]
+    if any(c not in hist_feat.columns for c in cols):
+        return FORMULA_INTERCEPT, FORMULA_COEF_PACE10, FORMULA_COEF_RTG10
+
+    sub = hist_feat[cols].dropna().tail(max_games)
+    if len(sub) < 100:
+        return FORMULA_INTERCEPT, FORMULA_COEF_PACE10, FORMULA_COEF_RTG10
+
+    X = sub[["expected_pace_10", "expected_total_rtg_10"]].to_numpy(dtype=float)
+    y = sub["actual_total"].to_numpy(dtype=float)
+    weights = np.exp(np.linspace(-1.0, 0.0, len(sub)))
+    reg = Ridge(alpha=10.0)
+    reg.fit(X, y, sample_weight=weights)
+    return float(reg.intercept_), float(reg.coef_[0]), float(reg.coef_[1])
 
 
 def compute_formula_range(
@@ -56,6 +79,9 @@ def compute_formula_range(
     mu: float | None = None,
     consensus_total: float | None = None,
     injury_flag: str = "NORMAL",
+    intercept: float = FORMULA_INTERCEPT,
+    coef_pace10: float = FORMULA_COEF_PACE10,
+    coef_rtg10: float = FORMULA_COEF_RTG10,
 ) -> tuple[float, float, float, float]:
     """Return (formula_center, formula_half_width, exp70_low, exp70_high).
 
@@ -63,7 +89,7 @@ def compute_formula_range(
     - NORMAL (or when mu is provided): 50/50 blend with Ridge+LGB mu
     - EXTREME_CORE_OUT with consensus_total: 70% anchored to market + 30% blended center
     """
-    raw_center = FORMULA_INTERCEPT + FORMULA_COEF_PACE10 * pace10 + FORMULA_COEF_RTG10 * total_rtg10
+    raw_center = intercept + coef_pace10 * pace10 + coef_rtg10 * total_rtg10
     blended = (0.5 * float(mu) + 0.5 * raw_center) if mu is not None else raw_center
 
     if injury_flag == "EXTREME_CORE_OUT" and consensus_total is not None:
@@ -248,7 +274,7 @@ def score_slate_probabilities(
     hist_csv: Path = REAL_GAMES_CSV,
     out_json: Path = DEFAULT_PROB_JSON,
     df: float = 6.0,
-    lgb_weight: float = 0.15,
+    lgb_weight: float = 0.10,
     conformal_target: float = 0.66,
 ) -> list[dict[str, Any]]:
     """Train tuned probabilistic model on real history and score slate games in SQLite."""
@@ -267,6 +293,7 @@ def score_slate_probabilities(
         conformal_target=conformal_target,
     ).fit(hist_feat)
     resid_bundle = _fit_market_residual_model(hist_raw, hist_feat)
+    dyn_intercept, dyn_coef_pace, dyn_coef_rtg = _fit_recent_formula_coefs(hist_feat)
 
     conn = get_connection(db_path)
     try:
@@ -334,6 +361,9 @@ def score_slate_probabilities(
                 mu=mu,
                 consensus_total=cons_val,
                 injury_flag=injury_flag,
+                intercept=dyn_intercept,
+                coef_pace10=dyn_coef_pace,
+                coef_rtg10=dyn_coef_rtg,
             )
             diff_note = compute_diff_note(
                 formula_center=formula_center,

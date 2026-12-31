@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v1.5 -->
+<!-- VERSION: v1.6 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -324,9 +324,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.5</span></h1>
+      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.6</span></h1>
       <div class="sub" id="subtitle">Connecting to GitHub model & ESPN live data…</div>
-      <div class="ver-meta" id="appVersionMeta">Version v1.5 · Updated 2026-12-31 00:29 CST</div>
+      <div class="ver-meta" id="appVersionMeta">Version v1.6 · Updated 2026-12-31 00:51 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">Refresh</button>
   </div>
@@ -637,7 +637,7 @@
       const baseHW = (p.formula_half_width != null)
         ? p.formula_half_width
         : ((p.pace10 != null)
-            ? (p.pace10 < 99.0 ? 17.7 : (p.pace10 <= 100.6 ? 19.5 : 20.6))
+            ? (p.pace10 < 99.0 ? 18.2 : (p.pace10 <= 100.6 ? 19.5 : 20.2))
             : 1.13 * p.sigma);
 
       const baseSigma = baseHW / 1.13;
@@ -656,7 +656,7 @@
         adjNotes.push("Extreme injury flag");
       }
 
-      // 2. In-game dynamic narrowing using 3-layer smooth pricing
+      // 2. In-game dynamic narrowing using PBP-calibrated 4-layer pricing
       if (live && live.state === "in") {
         const elapsed = 1 - live.remFrac;
         const paceWeight = Math.min(0.65, elapsed * 0.85);
@@ -688,13 +688,14 @@
           }
         }
 
-        // Layer 2: Continuous Blowout Penalty
+        // Layer 2: PBP-Calibrated Blowout Penalty (starts >14, max -2.5, 0.5x in 1H)
         const effMargin = (live.liveSpread != null && !isNaN(live.liveSpread))
           ? Math.max(live.diff * 0.65 + live.liveSpread * 0.35, live.liveSpread)
           : live.diff;
-        const pBlowout = Math.max(0, Math.min(1, (effMargin - 10) / 15));
+        const pBlowout = Math.max(0, Math.min(1, (effMargin - 14) / 14));
         if (pBlowout > 0.02) {
-          const blowoutPenalty = pBlowout * 5.5 * Math.min(1, live.remFrac * 1.5);
+          const halfFactor = elapsed < 0.5 ? 0.5 : 1.0;
+          const blowoutPenalty = pBlowout * 2.5 * Math.min(1, live.remFrac * 1.5) * halfFactor;
           remExpected -= blowoutPenalty;
           const basisLabel = (live.liveSpread != null && !isNaN(live.liveSpread))
             ? `Spread ${Math.round(live.liveSpread)} / Margin ${live.diff}`
@@ -702,20 +703,20 @@
           adjNotes.push(`Blowout ${Math.round(pBlowout * 100)}% (${basisLabel}, -${Math.round(blowoutPenalty)})`);
         }
 
-        // Layer 3: Q4 Close-Game Foul Boost
-        if (live.period === 4 && live.minsLeftInPeriod != null && live.minsLeftInPeriod <= 4 && live.diff <= 6) {
-          const timeFactor = Math.max(0, Math.min(1, (4 - live.minsLeftInPeriod) / 2.5));
-          const marginFactor = Math.max(0.25, 1 - live.diff / 8);
-          const foulBoost = (2.0 + 2.0 * timeFactor) * marginFactor;
+        // Layer 3: PBP-Calibrated Q4 Foul Boost (diff 3-8 peaks at +2.6, diff 0-2 at +1.7)
+        if (live.period === 4 && live.minsLeftInPeriod != null && live.minsLeftInPeriod <= 4 && live.diff <= 9) {
+          const timeFactor = Math.max(0.35, Math.min(1, (4 - live.minsLeftInPeriod) / 2.0));
+          const marginBase = (live.diff <= 2) ? 1.7 : (live.diff <= 8 ? 2.6 : 1.8);
+          const foulBoost = marginBase * timeFactor;
           remExpected += foulBoost;
           volMult *= 1.08;
           adjNotes.push(`Q4 foul boost (+${Math.round(foulBoost)})`);
         }
 
-        // Layer 4: Q4 Late Close-Game OT Mixture Risk
-        if (live.period === 4 && live.minsLeftInPeriod != null && live.minsLeftInPeriod <= 3 && live.diff <= 4) {
-          pOT = Math.max(0.05, Math.min(0.28, (0.28 - live.diff * 0.045) * (1 - live.minsLeftInPeriod / 4)));
-          adjNotes.push(`OT risk ${Math.round(pOT * 100)}% (+22)`);
+        // Layer 4: PBP-Calibrated Q4 OT Mixture Risk (diff<=6, cap 20%, +24 pts)
+        if (live.period === 4 && live.minsLeftInPeriod != null && live.minsLeftInPeriod <= 3 && live.diff <= 6) {
+          pOT = Math.max(0.02, Math.min(0.20, (0.20 - live.diff * 0.026) * (1 - live.minsLeftInPeriod / 4)));
+          adjNotes.push(`OT risk ${Math.round(pOT * 100)}% (+24)`);
         }
 
         muEff = live.total + remExpected;
@@ -969,7 +970,7 @@
         const proj = computeDynamicProjection(p, live);
         const prob = (proj.pOT > 0)
           ? (1 - proj.pOT) * intervalProb(e.low, e.high, proj.muEff, proj.sigmaEff)
-            + proj.pOT * intervalProb(e.low, e.high, proj.muEff + 22, Math.max(proj.sigmaEff, 7.5))
+            + proj.pOT * intervalProb(e.low, e.high, proj.muEff + 24, Math.max(proj.sigmaEff, 8.4))
           : intervalProb(e.low, e.high, proj.muEff, proj.sigmaEff);
         const advice = buildAdvice(e, proj, prob, live);
 

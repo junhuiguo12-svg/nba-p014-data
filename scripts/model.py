@@ -57,7 +57,8 @@ def _empirical_quantile(sorted_vals: list[float], q: float) -> float:
 
 MIN_HALF_WIDTH = 16.0
 MAX_HALF_WIDTH = 30.0
-MIN_B2B_SAMPLES = 2
+MIN_B2B_SAMPLES = 10
+MAX_B2B_BIAS = 2.5
 MAX_HW_STEP = 2.0
 MAX_BIAS_STEP = 3.0
 
@@ -133,7 +134,7 @@ def fit_adaptive_params(
     ]
     if len(b2b_res) >= MIN_B2B_SAMPLES:
         raw_b2b = (len(b2b_res) / (len(b2b_res) + 8.0)) * statistics.fmean(b2b_res)
-        b2b_bias = round(max(-6.0, min(6.0, raw_b2b)), 2)
+        b2b_bias = round(max(-MAX_B2B_BIAS, min(MAX_B2B_BIAS, raw_b2b)), 2)
     else:
         b2b_bias = 0.0
 
@@ -143,7 +144,13 @@ def fit_adaptive_params(
         extreme_hw = round(_clamp_step(extreme_hw, prev_params.extreme_half_width, MAX_HW_STEP) * 2) / 2
         normal_bias = round(_clamp_step(normal_bias, prev_params.normal_bias, MAX_BIAS_STEP), 2)
         extreme_bias = round(_clamp_step(extreme_bias, prev_params.extreme_bias, MAX_BIAS_STEP), 2)
-        b2b_bias = round(_clamp_step(b2b_bias, prev_params.b2b_bias, MAX_BIAS_STEP), 2)
+        if len(b2b_res) >= MIN_B2B_SAMPLES:
+            b2b_bias = round(
+                max(-MAX_B2B_BIAS, min(MAX_B2B_BIAS, _clamp_step(b2b_bias, prev_params.b2b_bias, MAX_BIAS_STEP))),
+                2,
+            )
+        else:
+            b2b_bias = 0.0
 
     return AdaptiveModelParams(
         version=version,
