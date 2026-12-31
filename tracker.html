@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v2.1 -->
+<!-- VERSION: v2.2 -->
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
@@ -126,7 +126,12 @@
       margin-bottom: 6px;
       gap: 8px;
     }
-    .matchup { font-size: 15px; font-weight: 700; }
+    .matchup { font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; vertical-align: middle; }
+    .team-logo { width: 26px; height: 26px; object-fit: contain; vertical-align: middle; display: inline-block; }
+    .team-logo-sm { width: 20px; height: 20px; object-fit: contain; vertical-align: middle; display: inline-block; }
+    .vs-at { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .score-logos { display: inline-flex; align-items: center; gap: 6px; }
+    .head-left { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
     .live-pill {
       display: inline-block;
       font-size: 11px;
@@ -264,9 +269,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.1</span></h1>
+      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.2</span></h1>
       <div class="sub" id="subtitle">正在连接 GitHub 与 ESPN 实时数据…</div>
-      <div class="ver-meta" id="appVersionMeta">版本 v2.1 · 更新于 2026-12-30 20:08 CST</div>
+      <div class="ver-meta" id="appVersionMeta">版本 v2.2 · 更新于 2026-12-30 20:12 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">一键更新</button>
   </div>
@@ -453,6 +458,8 @@
 
           liveMap[`${aAbbr} @ ${hAbbr}`] = {
             away: aAbbr, home: hAbbr,
+            awayLogo: away.team.logo || "",
+            homeLogo: home.team.logo || "",
             awayScore: aScore, homeScore: hScore,
             total: aScore + hScore,
             diff: Math.abs(aScore - hScore),
@@ -655,6 +662,27 @@
       render();
     }
 
+    const ESPN_LOGO_SLUG = {
+      NOP: "no", NO: "no",
+      GSW: "gs", GS: "gs",
+      SAS: "sa", SA: "sa",
+      NYK: "ny", NY: "ny",
+      UTA: "utah", UTAH: "utah",
+      WAS: "wsh", WSH: "wsh",
+    };
+
+    function teamLogoUrl(abbr, liveUrl) {
+      if (liveUrl) return liveUrl;
+      const slug = ESPN_LOGO_SLUG[abbr] || String(abbr || "").toLowerCase();
+      return `https://a.espncdn.com/i/teamlogos/nba/500/${slug}.png`;
+    }
+
+    function renderTeamLogo(abbr, liveUrl, cls = "team-logo") {
+      const url = teamLogoUrl(abbr, liveUrl);
+      const safe = String(abbr || "").replace(/[^A-Z]/gi, "");
+      return `<img class="${cls}" src="${url}" alt="${safe}" title="${safe}" loading="lazy" onerror="this.replaceWith(document.createTextNode('${safe}'))" />`;
+    }
+
     function render() {
       const list = document.getElementById("trackerList");
       const kpiCount = document.getElementById("kpiCount");
@@ -678,6 +706,10 @@
         const prob = intervalProb(e.low, e.high, proj.muEff, proj.sigmaEff);
         const advice = buildAdvice(e, proj, prob, live);
 
+        const [awayAbbr, homeAbbr] = String(e.matchup || "").split("@").map(s => s.trim());
+        const awayLogoHtml = renderTeamLogo(awayAbbr, live?.awayLogo, "team-logo");
+        const homeLogoHtml = renderTeamLogo(homeAbbr, live?.homeLogo, "team-logo");
+
         sumP += prob; valid++;
         if (prob >= 0.7) safe++;
 
@@ -691,10 +723,12 @@
             ? `<span class="live-pill in-progress">进行中 · ${live.detail}</span>`
             : `<span class="live-pill final">已完赛</span>`;
 
+          const aSm = renderTeamLogo(live.away, live.awayLogo, "team-logo-sm");
+          const hSm = renderTeamLogo(live.home, live.homeLogo, "team-logo-sm");
           scoreBox = `
             <div class="score-box">
               <div class="score-main">
-                <span>${live.away} ${live.awayScore} - ${live.homeScore} ${live.home}</span>
+                <span class="score-logos">${aSm} ${live.awayScore} - ${live.homeScore} ${hSm}</span>
                 <span>总分 ${live.total}</span>
               </div>
               <div class="factor-grid">
@@ -718,8 +752,8 @@
         return `
           <div class="card">
             <div class="game-head">
-              <div>
-                <span class="matchup">${e.matchup}</span>${pillHtml}
+              <div class="head-left">
+                <span class="matchup" title="${e.matchup}">${awayLogoHtml}<span class="vs-at">@</span>${homeLogoHtml}</span>${pillHtml}
                 <button class="remove-btn" onclick="removeEntry('${e.matchup}')">删除</button>
               </div>
               <span class="badge ${advice.cls}">${live?.state === "post" ? (prob === 1 ? "已命中" : "未命中") : `实时胜率 ${pct}%`}</span>
