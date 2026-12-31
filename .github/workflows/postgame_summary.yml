@@ -63,6 +63,7 @@ jobs:
       - name: Run post-game settlement, summary & regenerate PNG
         if: steps.check.outputs.ready == 'true'
         run: |
+          mkdir -p reports
           python3 -m scripts.daily settle --date "${{ steps.check.outputs.slate_date }}" --no-push | tee reports/last_postgame_summary.txt
           echo "${{ steps.check.outputs.slate_date }}" > data/last_settled_date.txt
 
