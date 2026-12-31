@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v2.4 -->
+<!-- VERSION: v2.5 -->
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
@@ -244,6 +244,7 @@
     }
     .factor .f-label { font-size: 10px; color: var(--muted); }
     .factor .f-val { font-size: 11px; font-weight: 700; margin-top: 2px; color: #0f172a; }
+    .factor .f-sub { font-size: 10px; font-weight: 600; margin-top: 2px; color: #2563eb; }
     .meta-row {
       display: flex;
       justify-content: space-between;
@@ -316,9 +317,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.4</span></h1>
+      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.5</span></h1>
       <div class="sub" id="subtitle">正在连接 GitHub 与 ESPN 实时数据…</div>
-      <div class="ver-meta" id="appVersionMeta">版本 v2.4 · 更新于 2026-12-30 20:24 CST</div>
+      <div class="ver-meta" id="appVersionMeta">版本 v2.5 · 更新于 2026-12-30 20:47 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">一键更新</button>
   </div>
@@ -495,12 +496,17 @@
           }
 
           let liveSpread = null;
-          const rawSpread = comp.odds?.[0]?.spread;
+          let dkTotal = null;
+          const rawOdds = comp.odds?.[0];
+          const rawSpread = rawOdds?.spread;
           if (rawSpread != null && !isNaN(Number(rawSpread))) {
             liveSpread = Math.abs(Number(rawSpread));
-          } else if (comp.odds?.[0]?.details) {
-            const match = String(comp.odds[0].details).match(/[-+]?\d+(?:\.\d+)?/);
+          } else if (rawOdds?.details) {
+            const match = String(rawOdds.details).match(/[-+]?\d+(?:\.\d+)?/);
             if (match) liveSpread = Math.abs(parseFloat(match[0]));
+          }
+          if (rawOdds?.overUnder != null && !isNaN(Number(rawOdds.overUnder))) {
+            dkTotal = Number(rawOdds.overUnder);
           }
 
           const a3 = getStatStr(away, ["threePointPct", "threePointFieldGoalPct"]);
@@ -511,6 +517,7 @@
           const hFg = getStatStr(home, ["fieldGoalPct"]);
 
           liveMap[`${aAbbr} @ ${hAbbr}`] = {
+            eventId: ev.id || "",
             away: aAbbr, home: hAbbr,
             awayLogo: away.team.logo || "",
             homeLogo: home.team.logo || "",
@@ -518,6 +525,7 @@
             total: aScore + hScore,
             diff: Math.abs(aScore - hScore),
             liveSpread,
+            dkTotal,
             period,
             minsLeftInPeriod,
             state, detail, remFrac,
@@ -528,6 +536,29 @@
             fgStr: (aFg && hFg) ? `${aFg}% / ${hFg}%` : "--"
           };
         }
+
+        // ESPN scoreboard omits comp.odds during live games; fetch DraftKings live total & spread from ESPN core API
+        const liveOddsTasks = Object.values(liveMap)
+          .filter(item => item.eventId && item.state === "in" && (item.dkTotal == null || item.liveSpread == null))
+          .map(async (item) => {
+            try {
+              const url = `https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/events/${item.eventId}/competitions/${item.eventId}/odds?t=${Date.now()}`;
+              const r = await fetch(url, { cache: "no-store" });
+              if (!r.ok) return;
+              const od = await r.json();
+              const items = od.items || [];
+              const dk = items.find(x => String(x.provider?.id) === "100" || /draftkings/i.test(String(x.provider?.name || ""))) || items[0];
+              if (!dk) return;
+              const curTotal = Number(dk.current?.total?.american ?? dk.overUnder);
+              if (!isNaN(curTotal) && curTotal > 0) item.dkTotal = curTotal;
+              if (dk.spread != null && !isNaN(Number(dk.spread))) {
+                item.liveSpread = Math.abs(Number(dk.spread));
+              }
+            } catch (err) {
+              console.warn("DK live odds fetch failed:", item.away, item.home, err);
+            }
+          });
+        if (liveOddsTasks.length) await Promise.all(liveOddsTasks);
         liveOk = true;
       } catch (e) { console.warn(e); }
 
@@ -832,7 +863,11 @@
                 <span>总分 ${live.total}</span>
               </div>
               <div class="factor-grid">
-                <div class="factor"><div class="f-label">节奏推算</div><div class="f-val">${live.paceProj ? Math.round(live.paceProj) : live.total}</div></div>
+                <div class="factor">
+                  <div class="f-label">节奏推算</div>
+                  <div class="f-val">${live.paceProj ? Math.round(live.paceProj) : live.total}</div>
+                  <div class="f-sub">DK ${live.dkTotal != null ? Math.round(live.dkTotal) : "--"}</div>
+                </div>
                 <div class="factor"><div class="f-label">分差</div><div class="f-val">${live.diff}</div></div>
                 <div class="factor"><div class="f-label">三分%(客/主)</div><div class="f-val">${live.threeStr}</div></div>
                 <div class="factor"><div class="f-label">命中%(客/主)</div><div class="f-val">${live.fgStr}</div></div>
