@@ -94,7 +94,7 @@
     .card h2 { font-size: 14px; margin-bottom: 10px; }
     .form-row {
       display: grid;
-      grid-template-columns: 1.5fr 1fr 1fr;
+      grid-template-columns: 1.8fr 0.9fr 0.9fr;
       gap: 8px;
       margin-bottom: 10px;
     }
@@ -291,7 +291,7 @@
       <button class="btn" style="flex:1;" onclick="addEntry()">加入追踪单</button>
       <button class="btn btn-outline" onclick="clearEntries()">清空</button>
     </div>
-    <div class="status" id="fetchStatus">数据源：GitHub 模型 + ESPN Scoreboard</div>
+    <div class="status" id="fetchStatus">数据源：GitHub 模型 + ESPN Scoreboard（芝加哥时间 CST）</div>
   </div>
 
   <div id="trackerList"></div>
@@ -312,6 +312,21 @@
       UTAH: "UTA", UTA: "UTA", WSH: "WAS", WAS: "WAS"
     };
     const normTeam = t => TEAM_NORM[t] || t;
+
+    function formatTipoffCST(isoStr) {
+      if (!isoStr) return "";
+      try {
+        const d = new Date(isoStr);
+        return d.toLocaleTimeString("en-US", {
+          timeZone: "America/Chicago",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false
+        });
+      } catch (e) {
+        return "";
+      }
+    }
 
     function studentT6CDF(x) {
       const df = 6;
@@ -410,6 +425,7 @@
             total: aScore + hScore,
             diff: Math.abs(aScore - hScore),
             state, detail, remFrac,
+            tipoffCST: formatTipoffCST(ev.date),
             paceProj: (state === "in" && remFrac < 0.94) ? ((aScore + hScore) / (1 - remFrac)) : null,
             threeStr: (a3 && h3) ? `${a3}% / ${h3}%` : "--",
             avg3: (a3n != null && h3n != null) ? (a3n + h3n) / 2 : null,
@@ -434,19 +450,16 @@
 
       if (live && live.state === "in") {
         const elapsed = 1 - live.remFrac;
-        // 节奏权重随已打时间平滑上升（最多 65%，避免开局 2 分钟噪声过大）
         const paceWeight = Math.min(0.65, elapsed * 0.85);
         const paceRate = elapsed > 0.06 ? (live.total / elapsed) : p.mu;
         const blendedRate = paceWeight * paceRate + (1 - paceWeight) * p.mu;
         let remExpected = live.remFrac * blendedRate;
 
-        // 吹花/垃圾时间降速修正（分差 ≥ 18 分）
         if (live.diff >= 18) {
           remExpected -= (live.diff >= 24 ? 5.5 : 3.0) * Math.min(1, live.remFrac * 2);
           adjNotes.push(`分差${live.diff}分降速修正`);
         }
 
-        // 外线命中率极端偏离时略微放大波动率
         let volMult = 1.0;
         if (live.avg3 != null && (live.avg3 >= 44 || live.avg3 <= 27)) {
           volMult = 1.12;
@@ -460,7 +473,6 @@
         sigmaEff = 0;
       }
 
-      // 70% 推荐区间 (Student-t df=6 近似 70% 半宽 ~1.13 * sigma)
       const hw70 = sigmaEff > 0 ? 1.13 * sigmaEff : 0;
       return {
         muEff,
@@ -512,9 +524,11 @@
     function populateSelect() {
       const sel = document.getElementById("matchupSelect");
       const prev = sel.value;
-      sel.innerHTML = predictions.map(p =>
-        `<option value="${p.matchup}">${p.matchup} (μ=${p.mu.toFixed(1)})</option>`
-      ).join("");
+      sel.innerHTML = predictions.map(p => {
+        const live = liveMap[p.matchup];
+        const timeTag = live?.tipoffCST ? `${live.tipoffCST} · ` : "";
+        return `<option value="${p.matchup}">${timeTag}${p.matchup} (μ=${p.mu.toFixed(1)})</option>`;
+      }).join("");
       if (prev && predictions.some(p => p.matchup === prev)) sel.value = prev;
       onSelectMatchup();
     }
@@ -581,7 +595,8 @@
         if (prob >= 0.7) safe++;
 
         const pct = (prob * 100).toFixed(1);
-        let pillHtml = `<span class="live-pill">未开赛</span>`;
+        const timeStr = live?.tipoffCST ? ` · ${live.tipoffCST} CST` : "";
+        let pillHtml = `<span class="live-pill">未开赛${timeStr}</span>`;
         let scoreBox = "";
 
         if (live && (live.state === "in" || live.state === "post")) {
