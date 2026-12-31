@@ -411,6 +411,24 @@
           const state = ev.status?.type?.state || "pre";
           const detail = ev.status?.type?.shortDetail || "";
           const remFrac = calcRemainingFraction(ev.status);
+          const period = Number(ev.status?.period || 1);
+          const clockStr = String(ev.status?.displayClock || "12:00");
+          let minsLeftInPeriod = 12;
+          if (clockStr.includes(":")) {
+            const [cm, cs] = clockStr.split(":").map(Number);
+            minsLeftInPeriod = (cm || 0) + (cs || 0) / 60;
+          } else {
+            minsLeftInPeriod = (parseFloat(clockStr) || 0) / 60;
+          }
+
+          let liveSpread = null;
+          const rawSpread = comp.odds?.[0]?.spread;
+          if (rawSpread != null && !isNaN(Number(rawSpread))) {
+            liveSpread = Math.abs(Number(rawSpread));
+          } else if (comp.odds?.[0]?.details) {
+            const match = String(comp.odds[0].details).match(/[-+]?\d+(?:\.\d+)?/);
+            if (match) liveSpread = Math.abs(parseFloat(match[0]));
+          }
 
           const a3 = getStatStr(away, ["threePointPct", "threePointFieldGoalPct"]);
           const h3 = getStatStr(home, ["threePointPct", "threePointFieldGoalPct"]);
@@ -424,6 +442,9 @@
             awayScore: aScore, homeScore: hScore,
             total: aScore + hScore,
             diff: Math.abs(aScore - hScore),
+            liveSpread,
+            period,
+            minsLeftInPeriod,
             state, detail, remFrac,
             tipoffCST: formatTipoffCST(ev.date),
             paceProj: (state === "in" && remFrac < 0.94) ? ((aScore + hScore) / (1 - remFrac)) : null,
@@ -475,15 +496,46 @@
         const blendedRate = paceWeight * paceRate + (1 - paceWeight) * baseCenter;
         let remExpected = live.remFrac * blendedRate;
 
-        if (live.diff >= 18) {
-          remExpected -= (live.diff >= 24 ? 5.5 : 3.0) * Math.min(1, live.remFrac * 2);
-          adjNotes.push(`分差${live.diff}分降速`);
+        // 第 1 层：投篮方差回归（Shooting Regression）
+        let volMult = 1.0;
+        if (live.avg3 != null) {
+          if (elapsed > 0.12 && live.avg3 > 43) {
+            const regAdj = Math.min(3.5, ((live.avg3 - 43) / 15) * 3.0) * live.remFrac;
+            remExpected -= regAdj;
+            adjNotes.push(`三分偏热回归(-${regAdj.toFixed(1)}分)`);
+          } else if (elapsed > 0.12 && live.avg3 < 28) {
+            const regAdj = Math.min(3.5, ((28 - live.avg3) / 15) * 3.0) * live.remFrac;
+            remExpected += regAdj;
+            adjNotes.push(`三分偏冷回归(+${regAdj.toFixed(1)}分)`);
+          }
+          if (live.avg3 >= 44 || live.avg3 <= 27) {
+            volMult *= 1.12;
+            adjNotes.push(`三分波动放大(${live.avg3.toFixed(0)}%)`);
+          }
         }
 
-        let volMult = 1.0;
-        if (live.avg3 != null && (live.avg3 >= 44 || live.avg3 <= 27)) {
-          volMult = 1.12;
-          adjNotes.push(`三分波动放大(${live.avg3.toFixed(0)}%)`);
+        // 第 2 层：平滑打花降速折损（Continuous Blowout Penalty）
+        const effMargin = (live.liveSpread != null && !isNaN(live.liveSpread))
+          ? Math.max(live.diff * 0.65 + live.liveSpread * 0.35, live.liveSpread)
+          : live.diff;
+        const pBlowout = Math.max(0, Math.min(1, (effMargin - 10) / 15));
+        if (pBlowout > 0.02) {
+          const blowoutPenalty = pBlowout * 5.5 * Math.min(1, live.remFrac * 1.5);
+          remExpected -= blowoutPenalty;
+          const basisLabel = (live.liveSpread != null && !isNaN(live.liveSpread))
+            ? `Spread=${live.liveSpread.toFixed(1)}/分差${live.diff}`
+            : `分差${live.diff}`;
+          adjNotes.push(`打花预期${(pBlowout * 100).toFixed(0)}%(${basisLabel}, -${blowoutPenalty.toFixed(1)}分)`);
+        }
+
+        // 第 3 层：末节胶着战术犯规加成（Close-Game Foul Boost）
+        if (live.period === 4 && live.minsLeftInPeriod != null && live.minsLeftInPeriod <= 4 && live.diff <= 6) {
+          const timeFactor = Math.max(0, Math.min(1, (4 - live.minsLeftInPeriod) / 2.5));
+          const marginFactor = Math.max(0.25, 1 - live.diff / 8);
+          const foulBoost = (2.0 + 2.0 * timeFactor) * marginFactor;
+          remExpected += foulBoost;
+          volMult *= 1.08;
+          adjNotes.push(`末节焦灼犯规加成(+${foulBoost.toFixed(1)}分)`);
         }
 
         muEff = live.total + remExpected;
