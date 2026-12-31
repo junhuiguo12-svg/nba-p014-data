@@ -24,11 +24,11 @@
       "p_gt_235": 0.1275,
       "best_bucket": "215-225",
       "best_p_model": 0.2912,
-      "best_p_market": 0.2066,
-      "best_edge": 0.0845,
-      "best_frac_kelly": 0.0266,
-      "consensus_total": 216.5,
-      "recommendation": "正期望模拟信号 (Edge +8.5%, Fractional Kelly 2.66% | 纯统计不下单)"
+      "best_p_market": 0.2003,
+      "best_edge": 0.0909,
+      "best_frac_kelly": 0.0284,
+      "consensus_total": 214.5,
+      "recommendation": "正期望模拟信号 (Edge +9.1%, Fractional Kelly 2.84% | 纯统计不下单)"
     },
     {
       "game_id": "2026-12-30_WAS_TOR",
