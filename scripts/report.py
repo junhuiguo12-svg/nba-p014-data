@@ -187,12 +187,14 @@ def generate_html_report(
             hit_badge = '<span class="badge pending">待结算</span>'
 
         inj_flag = html.escape(str(g.get("injury_flag", "NORMAL")))
+        odds_src = html.escape(str(g.get("odds_source", "") or "-"))
         table_rows.append(
             "<tr>"
             f"<td>{html.escape(str(g['date']))}</td>"
             f"<td><strong>{html.escape(str(g['matchup']))}</strong></td>"
             f"<td>{html.escape(str(g.get('tipoff_cst', '')))}</td>"
             f"<td>{cons_str}</td>"
+            f"<td>{odds_src}</td>"
             f"<td>{range_str}</td>"
             f"<td>{inj_flag}</td>"
             f"<td>{html.escape(str(g.get('final_score', '') or '-'))}</td>"
@@ -310,6 +312,11 @@ def generate_html_report(
       <div class="sub">Mean: {clean_m['mean_residual']:+.2f} | STDEV: {clean_m['stdev_sample']:.2f}</div>
     </div>
     <div class="card">
+      <div class="label">Pace10 锚定区间 (手机看板)</div>
+      <div class="val">{cal['pace10_anchored']['hits']}/{cal['pace10_anchored']['count']} ({cal['pace10_anchored']['hit_rate']*100:.1f}%)</div>
+      <div class="sub">MAE: {cal['pace10_anchored']['mae']:.2f} | STDEV: {cal['pace10_anchored']['stdev_sample']:.2f}</div>
+    </div>
+    <div class="card">
       <div class="label">误差与理论 70% 半宽</div>
       <div class="val">±{full_m['theoretical_70_half_width']:.2f}</div>
       <div class="sub">全量 RMSE: {full_m['rmse']:.2f} | MAE: {full_m['mae']:.2f}</div>
@@ -341,7 +348,7 @@ def generate_html_report(
     <table>
       <thead>
         <tr>
-          <th>日期</th><th>对阵</th><th>开球(CST)</th><th>中枢</th><th>预测区间</th>
+          <th>日期</th><th>对阵</th><th>开球(CST)</th><th>中枢</th><th>盘口来源</th><th>预测区间</th>
           <th>伤停标记</th><th>终场比分</th><th>实际总分</th><th>残差</th>
           <th>命中</th><th>影子大小分</th><th>影子独赢</th><th>备注</th>
         </tr>
@@ -384,6 +391,7 @@ def generate_dashboard_png(
     overall_cal = run_calibration(db_path=db_path, date=None, half_width=half_width)
     full_m = overall_cal["full"]
     clean_m = overall_cal["clean"]
+    pace10_m = overall_cal["pace10_anchored"]
     shadow = overall_cal["shadow"]
     now_cst = datetime.now(CHICAGO_TZ).strftime("%Y-%m-%d %H:%M CST")
 
@@ -392,7 +400,7 @@ def generate_dashboard_png(
     fig = plt.figure(figsize=(14, fig_h), dpi=160, facecolor="#f8fafc")
     gs = fig.add_gridspec(2, 1, height_ratios=[1.3, max(n_games * 0.55, 3.0)], hspace=0.22)
 
-    # Top panel: Title + 4 KPI cards
+    # Top panel: Title + 5 KPI cards
     ax_kpi = fig.add_subplot(gs[0])
     ax_kpi.set_xlim(0, 100)
     ax_kpi.set_ylim(0, 10)
@@ -421,35 +429,42 @@ def generate_dashboard_png(
         (
             "FULL HIT RATE",
             f"{full_m['hits']}/{full_m['count']} ({full_m['hit_rate']*100:.1f}%)",
-            f"Mean: {full_m['mean_residual']:+.2f} | STDEV: {full_m['stdev_sample']:.2f}",
+            f"Mean {full_m['mean_residual']:+.2f} | SD {full_m['stdev_sample']:.2f}",
             "#eff6ff",
             "#3b82f6",
         ),
         (
-            "CLEAN (NO EXTREME INJ)",
+            "CLEAN (NO EXTREME)",
             f"{clean_m['hits']}/{clean_m['count']} ({clean_m['hit_rate']*100:.1f}%)",
-            f"Mean: {clean_m['mean_residual']:+.2f} | STDEV: {clean_m['stdev_sample']:.2f}",
+            f"Mean {clean_m['mean_residual']:+.2f} | SD {clean_m['stdev_sample']:.2f}",
             "#f0fdf4",
             "#22c55e",
         ),
         (
+            "PACE10 ANCHORED",
+            f"{pace10_m['hits']}/{pace10_m['count']} ({pace10_m['hit_rate']*100:.1f}%)",
+            f"MAE {pace10_m['mae']:.2f} | SD {pace10_m['stdev_sample']:.2f}",
+            "#ecfeff",
+            "#06b6d4",
+        ),
+        (
             "SHADOW WIN RATE",
             f"O/U {shadow['total_ou_win_rate']*100:.1f}% | ML {shadow['ml_win_rate']*100:.1f}%",
-            f"O/U: {shadow['total_ou_wins']}/{shadow['total_ou_settled']} | ML: {shadow['ml_wins']}/{shadow['ml_settled']}",
+            f"O/U {shadow['total_ou_wins']}/{shadow['total_ou_settled']} | ML {shadow['ml_wins']}/{shadow['ml_settled']}",
             "#faf5ff",
             "#a855f7",
         ),
         (
-            "ERROR & 70% HALF-WIDTH",
+            "ERROR & 70% HW",
             f"MAE {full_m['mae']:.2f} / RMSE {full_m['rmse']:.2f}",
-            f"1.036 x STDEV: +/-{full_m['theoretical_70_half_width']:.2f}",
+            f"1.036xSD: +/-{full_m['theoretical_70_half_width']:.2f}",
             "#fff7ed",
             "#f97316",
         ),
     ]
 
-    card_w = 23.2
-    gap = 1.8
+    card_w = 18.8
+    gap = 1.25
     for idx, (title, main_val, sub_val, bg, border) in enumerate(cards):
         x0 = 0.5 + idx * (card_w + gap)
         rect = mpatches.FancyBboxPatch(
@@ -462,9 +477,9 @@ def generate_dashboard_png(
             linewidth=1.3,
         )
         ax_kpi.add_patch(rect)
-        ax_kpi.text(x0 + 1.0, 4.9, title, fontsize=8.5, fontweight="bold", color="#475569")
-        ax_kpi.text(x0 + 1.0, 2.9, main_val, fontsize=12.5, fontweight="bold", color="#0f172a")
-        ax_kpi.text(x0 + 1.0, 1.2, sub_val, fontsize=8.2, color="#334155")
+        ax_kpi.text(x0 + 0.65, 4.9, title, fontsize=7.4, fontweight="bold", color="#475569")
+        ax_kpi.text(x0 + 0.65, 2.9, main_val, fontsize=9.2, fontweight="bold", color="#0f172a")
+        ax_kpi.text(x0 + 0.65, 1.2, sub_val, fontsize=7.0, color="#334155")
 
     # Bottom panel: Matchup range vs Kalshi consensus & injury highlights
     ax = fig.add_subplot(gs[1])
@@ -517,8 +532,9 @@ def generate_dashboard_png(
                 shadow_t = str(g.get("shadow_total") or "-").split(":")[0]
                 shadow_m = str(g.get("shadow_ml") or "-").split(":")[0]
                 inj_tag = " [EXTREME_OUT]" if is_extreme else ""
+                src_label = str(g.get("odds_source") or "Kalshi")
                 note_txt = (
-                    f"Kalshi {cons:.1f} [{r_low:.0f}-{r_high:.0f}] | "
+                    f"{src_label} {cons:.1f} [{r_low:.0f}-{r_high:.0f}] | "
                     f"O/U:{shadow_t} ML:{shadow_m}{inj_tag}"
                 )
                 ax.text(

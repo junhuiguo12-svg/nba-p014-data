@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v1.3 -->
+<!-- VERSION: v1.4 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -324,9 +324,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.3</span></h1>
+      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.4</span></h1>
       <div class="sub" id="subtitle">Connecting to GitHub model & ESPN live data…</div>
-      <div class="ver-meta" id="appVersionMeta">Version v1.3 · Updated 2026-12-30 23:13 CST</div>
+      <div class="ver-meta" id="appVersionMeta">Version v1.4 · Updated 2026-12-31 00:15 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">Refresh</button>
   </div>
@@ -592,6 +592,28 @@
                   t: parseElapsedMinutes(Number(pl.period?.number || 1), String(pl.clock?.displayValue || "0:00")),
                   pts: Number(pl.scoreValue || 0)
                 }));
+              // Parse real team possessions from boxscore: FGA + 0.44 * FTA - ORB + TOV
+              const bTeams = sum.boxscore?.teams || [];
+              if (bTeams.length >= 2) {
+                const parseAttempted = (val) => {
+                  const s = String(val || "");
+                  if (s.includes("-")) return Number(s.split("-")[1]) || 0;
+                  return Number(s) || 0;
+                };
+                const teamPoss = bTeams.slice(0, 2).map(tm => {
+                  const stMap = {};
+                  (tm.statistics || []).forEach(st => { if (st?.name) stMap[st.name] = st.displayValue; });
+                  const fga = parseAttempted(stMap["fieldGoalsMade-fieldGoalsAttempted"]);
+                  const fta = parseAttempted(stMap["freeThrowsMade-freeThrowsAttempted"]);
+                  const orb = Number(stMap["offensiveRebounds"]) || 0;
+                  const tov = Number(stMap["turnovers"] ?? stMap["totalTurnovers"]) || 0;
+                  return fga + 0.44 * fta - orb + tov;
+                });
+                const validPoss = teamPoss.filter(v => v > 0);
+                if (validPoss.length) {
+                  item.livePoss = validPoss.reduce((a, b) => a + b, 0) / validPoss.length;
+                }
+              }
             } catch (err) {
               console.warn("PBP trend fetch failed:", item.away, item.home, err);
             }
@@ -624,6 +646,7 @@
       let sigmaEff = baseSigma;
       let recLow = (p.exp70_low != null) ? p.exp70_low : (baseCenter - baseHW);
       let recHigh = (p.exp70_high != null) ? p.exp70_high : (baseCenter + baseHW);
+      let pOT = 0;
       let adjNotes = [];
 
       if (p.pace10 != null) {
@@ -637,7 +660,13 @@
       if (live && live.state === "in") {
         const elapsed = 1 - live.remFrac;
         const paceWeight = Math.min(0.65, elapsed * 0.85);
-        const paceRate = elapsed > 0.06 ? (live.total / elapsed) : baseCenter;
+        let paceRate = elapsed > 0.06 ? (live.total / elapsed) : baseCenter;
+        if (elapsed > 0.08 && live.livePoss >= 20) {
+          const possPer48 = live.livePoss / elapsed;
+          const ptsPerPoss = live.total / live.livePoss;
+          paceRate = Math.max(175, Math.min(275, possPer48 * ptsPerPoss));
+          adjNotes.push(`Live Pace ${Math.round(possPer48)}`);
+        }
         const blendedRate = paceWeight * paceRate + (1 - paceWeight) * baseCenter;
         let remExpected = live.remFrac * blendedRate;
 
@@ -683,6 +712,12 @@
           adjNotes.push(`Q4 foul boost (+${Math.round(foulBoost)})`);
         }
 
+        // Layer 4: Q4 Late Close-Game OT Mixture Risk
+        if (live.period === 4 && live.minsLeftInPeriod != null && live.minsLeftInPeriod <= 3 && live.diff <= 4) {
+          pOT = Math.max(0.05, Math.min(0.28, (0.28 - live.diff * 0.045) * (1 - live.minsLeftInPeriod / 4)));
+          adjNotes.push(`OT risk ${Math.round(pOT * 100)}% (+22)`);
+        }
+
         muEff = live.total + remExpected;
         sigmaEff = Math.max(2.0, baseSigma * Math.sqrt(live.remFrac) * volMult);
         const hw70 = 1.13 * sigmaEff;
@@ -695,7 +730,7 @@
         recHigh = live.total;
       }
 
-      return { muEff, sigmaEff, recLow, recHigh, adjNotes };
+      return { muEff, sigmaEff, recLow, recHigh, pOT, adjNotes };
     }
 
     function buildAdvice(e, proj, prob, live) {
@@ -932,7 +967,10 @@
         if (!p) return "";
         const live = liveMap[e.matchup];
         const proj = computeDynamicProjection(p, live);
-        const prob = intervalProb(e.low, e.high, proj.muEff, proj.sigmaEff);
+        const prob = (proj.pOT > 0)
+          ? (1 - proj.pOT) * intervalProb(e.low, e.high, proj.muEff, proj.sigmaEff)
+            + proj.pOT * intervalProb(e.low, e.high, proj.muEff + 22, Math.max(proj.sigmaEff, 7.5))
+          : intervalProb(e.low, e.high, proj.muEff, proj.sigmaEff);
         const advice = buildAdvice(e, proj, prob, live);
 
         const [awayAbbr, homeAbbr] = String(e.matchup || "").split("@").map(s => s.trim());

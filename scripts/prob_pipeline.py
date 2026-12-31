@@ -210,6 +210,38 @@ def _reference_market_probs(consensus_total: float | None, df: float = 6.0) -> d
     }
 
 
+def _fit_market_residual_model(hist_raw: pd.DataFrame, hist_feat: pd.DataFrame):
+    """Fit a conservative Ridge model predicting (actual_total - close_total) from pre-game features."""
+    if "close_total" not in hist_raw.columns:
+        return None
+    from sklearn.impute import SimpleImputer
+    from sklearn.linear_model import Ridge
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import StandardScaler
+    from scripts.features import MODEL_FEATURE_COLUMNS
+
+    lines = hist_raw[["game_id", "close_total"]].copy()
+    lines["game_id"] = lines["game_id"].astype(str)
+    feat = hist_feat.copy()
+    feat["game_id"] = feat["game_id"].astype(str)
+    if "close_total" in feat.columns:
+        feat = feat.drop(columns=["close_total"])
+    merged = feat.merge(lines.drop_duplicates("game_id"), on="game_id", how="inner")
+    merged = merged.dropna(subset=["close_total", "actual_total"])
+    if len(merged) < 100:
+        return None
+    y_resid = merged["actual_total"].astype(float).to_numpy() - merged["close_total"].astype(float).to_numpy()
+    pipe = Pipeline(
+        [
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
+            ("ridge", Ridge(alpha=120.0)),
+        ]
+    )
+    pipe.fit(merged[MODEL_FEATURE_COLUMNS].astype(float), y_resid)
+    return pipe, list(MODEL_FEATURE_COLUMNS)
+
+
 def score_slate_probabilities(
     db_path: Path = DB_PATH,
     target_date: str | None = None,
@@ -220,6 +252,8 @@ def score_slate_probabilities(
     conformal_target: float = 0.66,
 ) -> list[dict[str, Any]]:
     """Train tuned probabilistic model on real history and score slate games in SQLite."""
+    from scripts.fetch_slate import derive_bucket_probs_from_strikes
+
     if not hist_csv.exists():
         return []
 
@@ -232,6 +266,7 @@ def score_slate_probabilities(
         lgb_weight=lgb_weight,
         conformal_target=conformal_target,
     ).fit(hist_feat)
+    resid_bundle = _fit_market_residual_model(hist_raw, hist_feat)
 
     conn = get_connection(db_path)
     try:
@@ -257,7 +292,24 @@ def score_slate_probabilities(
             mu = float(pred["mu"])
             sigma = float(pred["sigma"])
             cons = g.get("consensus_total")
-            mkt_probs = _reference_market_probs(float(cons) if cons is not None else None, df=df)
+
+            # Use real interpolated Kalshi strike probabilities when available
+            mkt_probs: dict[str, float] = {}
+            market_prob_source = "consensus_fallback"
+            raw_strikes_json = str(g.get("kalshi_strikes_json") or "").strip()
+            if raw_strikes_json:
+                try:
+                    parsed_strikes = json.loads(raw_strikes_json)
+                    if isinstance(parsed_strikes, dict) and parsed_strikes:
+                        real_buckets = derive_bucket_probs_from_strikes(parsed_strikes)
+                        if len(real_buckets) == 4:
+                            mkt_probs = real_buckets
+                            market_prob_source = "kalshi_strikes"
+                except Exception:
+                    mkt_probs = {}
+            if not mkt_probs:
+                mkt_probs = _reference_market_probs(float(cons) if cons is not None else None, df=df)
+
             signals = model.price_game_ranges(mu=mu, sigma=sigma, market_probs=mkt_probs)
 
             bucket_map = {s.bucket: s.p_model for s in signals}
@@ -265,6 +317,12 @@ def score_slate_probabilities(
                 signals,
                 key=lambda s: (s.edge if s.edge is not None else -1.0, s.p_model),
             )
+
+            market_resid_adj = 0.0
+            if resid_bundle is not None:
+                r_pipe, r_cols = resid_bundle
+                raw_adj = float(r_pipe.predict(target_feat[r_cols].astype(float))[0])
+                market_resid_adj = round(max(-4.0, min(4.0, raw_adj)), 2)
 
             pace10 = round(float(target_feat["expected_pace_10"].iloc[0]), 1)
             total_rtg10 = float(target_feat["expected_total_rtg_10"].iloc[0])
@@ -312,6 +370,8 @@ def score_slate_probabilities(
                 "exp70_high": exp70_high,
                 "injury_flag": injury_flag,
                 "diff_note": diff_note,
+                "market_resid_adj": market_resid_adj,
+                "market_prob_source": market_prob_source,
             }
             results.append(rec)
 

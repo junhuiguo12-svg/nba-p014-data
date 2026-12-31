@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -91,6 +91,7 @@ class InjuryEntry:
     matchup: str
     injury_flag: str = "NORMAL"
     notes: str = ""
+    missing_ppg: float = 0.0
 
 
 @dataclass
@@ -102,6 +103,8 @@ class ConsensusLine:
     total_implied_prob: float | None = None
     ml_implied_prob: float | None = None
     source_url: str = ""
+    kalshi_strikes: dict[float, float] = field(default_factory=dict)
+    odds_source: str = "Kalshi"
 
 
 @dataclass
@@ -225,9 +228,68 @@ def _utc_iso_to_chicago(utc_str: str) -> tuple[str, str]:
     return dt_chi.strftime("%Y-%m-%d"), f"{dt_chi.strftime('%Y-%m-%d %H:%M')} {tz_abbr}"
 
 
-def parse_injury_pdf_bytes(pdf_bytes: bytes, source_url: str = "") -> dict[str, InjuryEntry]:
-    """Parse an NBA official injury report PDF into per-matchup InjuryEntry records."""
+_INJURY_STOP_WORDS = {
+    "out",
+    "injury",
+    "not",
+    "yet",
+    "submitted",
+    "illness",
+    "rest",
+    "personal",
+    "g",
+    "league",
+}
+
+
+def _load_player_ppg_cache() -> dict[str, float]:
+    """Load local data/player_ppg.json if present; return empty dict otherwise."""
+    path = DATA_DIR / "player_ppg.json"
+    if not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return {str(k).lower(): float(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
+def _lookup_player_ppg(player_name: str, player_ppg: dict[str, float]) -> float | None:
+    """Match PDF 'Last,First' token against normalized PPG dictionary."""
+    import unicodedata
+
+    folded = unicodedata.normalize("NFKD", player_name).encode("ascii", "ignore").decode("ascii").lower()
+    clean = folded.strip(" ,.;:")
+    if "," in clean:
+        last_part, first_part = clean.split(",", 1)
+        last_tok = re.sub(r"[^a-z0-9]", "", last_part)
+        first_tok = re.sub(r"[^a-z0-9]", "", first_part)
+        for key in (
+            f"{last_tok},{first_tok}",
+            f"{first_tok} {last_tok}",
+        ):
+            if key in player_ppg:
+                return float(player_ppg[key])
+        # Strip suffix (jr/sr/ii/iii/iv) from last_tok
+        base_last = re.sub(r"(jr|sr|iii|ii|iv|v)$", "", last_tok)
+        if base_last and f"{base_last},{first_tok}" in player_ppg:
+            return float(player_ppg[f"{base_last},{first_tok}"])
+    else:
+        key = re.sub(r"\s+", " ", clean)
+        if key in player_ppg:
+            return float(player_ppg[key])
+    return None
+
+
+def parse_injury_pdf_bytes(
+    pdf_bytes: bytes,
+    source_url: str = "",
+    player_ppg: dict[str, float] | None = None,
+) -> dict[str, InjuryEntry]:
+    """Parse an NBA official injury report PDF into deduplicated, PPG-weighted InjuryEntry records."""
     import pdfplumber
+
+    ppg_map = _load_player_ppg_cache() if player_ppg is None else player_ppg
 
     full_text_lines: list[str] = []
     with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
@@ -239,6 +301,8 @@ def parse_injury_pdf_bytes(pdf_bytes: bytes, source_url: str = "") -> dict[str, 
     matchup_re = re.compile(r"(?:\d{2}/\d{2}/\d{4}\s+)?\d{2}:\d{2}\(ET\)\s+([A-Z]{2,3})@([A-Z]{2,3})\b")
     out_players: dict[str, list[str]] = {}
     non_gleague_outs: dict[str, list[str]] = {}
+    seen_all: dict[str, set[str]] = {}
+    seen_core: dict[str, set[str]] = {}
     current_matchup: str | None = None
 
     for raw_line in full_text_lines:
@@ -251,6 +315,8 @@ def parse_injury_pdf_bytes(pdf_bytes: bytes, source_url: str = "") -> dict[str, 
             current_matchup = f"{m.group(1)} @ {m.group(2)}"
             out_players.setdefault(current_matchup, [])
             non_gleague_outs.setdefault(current_matchup, [])
+            seen_all.setdefault(current_matchup, set())
+            seen_core.setdefault(current_matchup, set())
 
         if current_matchup is None:
             continue
@@ -260,20 +326,48 @@ def parse_injury_pdf_bytes(pdf_bytes: bytes, source_url: str = "") -> dict[str, 
             prefix = line.split(" Out ", 1)[0].strip()
             # Player names are formatted like "Last,First" or "LastJr.,First"
             name_match = re.search(r"([A-Za-zÀ-ÿ'’\.-]+,[A-Za-zÀ-ÿ'’\.-]+)$", prefix)
-            player_name = name_match.group(1) if name_match else prefix.split()[-1]
-            out_players[current_matchup].append(player_name)
+            player_name = name_match.group(1) if name_match else (prefix.split()[-1] if prefix else "")
+            player_name = player_name.strip(" ,.;:")
+            low_clean = re.sub(r"[^a-z]", "", player_name.lower())
+            if not player_name or player_name.lower() in _INJURY_STOP_WORDS or low_clean in _INJURY_STOP_WORDS:
+                continue
+
+            dedup_key = re.sub(r"[^a-z0-9,]", "", player_name.lower())
+            if dedup_key not in seen_all[current_matchup]:
+                seen_all[current_matchup].add(dedup_key)
+                out_players[current_matchup].append(player_name)
+
             if "GLeague" not in line and "G League" not in line:
-                non_gleague_outs[current_matchup].append(player_name)
+                if dedup_key not in seen_core[current_matchup]:
+                    seen_core[current_matchup].add(dedup_key)
+                    non_gleague_outs[current_matchup].append(player_name)
 
     entries: dict[str, InjuryEntry] = {}
     for matchup, all_outs in out_players.items():
         core_outs = non_gleague_outs.get(matchup, [])
-        flag = "EXTREME_CORE_OUT" if len(core_outs) >= 4 else "NORMAL"
-        sample_names = ", ".join(core_outs[:5]) if core_outs else "无核心Out"
-        notes = f"伤病PDF({len(core_outs)}非G联盟Out/{len(all_outs)}总Out): {sample_names}"
+        missing_ppg = 0.0
+        if ppg_map:
+            for pname in core_outs:
+                matched = _lookup_player_ppg(pname, ppg_map)
+                missing_ppg += matched if matched is not None else 6.0
+            missing_ppg = round(missing_ppg, 1)
+            flag = "EXTREME_CORE_OUT" if (missing_ppg >= 35.0 or len(core_outs) >= 6) else "NORMAL"
+            sample_names = ", ".join(core_outs[:5]) if core_outs else "无核心Out"
+            notes = (
+                f"伤病PDF({len(core_outs)}非G联盟Out/{len(all_outs)}总Out, 缺阵权重~{missing_ppg:.1f}分): "
+                f"{sample_names}"
+            )
+        else:
+            # Offline/test fallback when player_ppg lookup is empty
+            flag = "EXTREME_CORE_OUT" if len(core_outs) >= 4 else "NORMAL"
+            sample_names = ", ".join(core_outs[:5]) if core_outs else "无核心Out"
+            notes = f"伤病PDF({len(core_outs)}非G联盟Out/{len(all_outs)}总Out): {sample_names}"
+
         if source_url:
             notes = f"{notes} | {source_url.rsplit('/', 1)[-1]}"
-        entries[matchup] = InjuryEntry(matchup=matchup, injury_flag=flag, notes=notes)
+        entries[matchup] = InjuryEntry(
+            matchup=matchup, injury_flag=flag, notes=notes, missing_ppg=missing_ppg
+        )
     return entries
 
 
@@ -502,6 +596,24 @@ class LiveWebDataSource:
             return round(last_p, 4)
         return None
 
+    @staticmethod
+    def _kalshi_market_spread(market: dict[str, Any]) -> float | None:
+        """Compute Kalshi bid-ask spread in probability [0, 1] when both sides are quoted."""
+
+        def _to_prob(cents_key: str, dollars_key: str) -> float | None:
+            if market.get(cents_key) is not None:
+                return float(market[cents_key]) / 100.0
+            if market.get(dollars_key) is not None:
+                return float(market[dollars_key])
+            return None
+
+        bid_p = _to_prob("yes_bid", "yes_bid_dollars")
+        ask_p = _to_prob("yes_ask", "yes_ask_dollars")
+        if bid_p is not None and ask_p is not None and ask_p >= bid_p:
+            if not (bid_p == 0.0 and ask_p == 1.0):
+                return round(ask_p - bid_p, 4)
+        return None
+
     def _fetch_kalshi_series_markets(
         self, series_ticker: str, date_token: str, max_pages: int = 4
     ) -> list[dict[str, Any]]:
@@ -541,7 +653,7 @@ class LiveWebDataSource:
         return None
 
     def fetch_consensus_totals(self, date_cst: str) -> dict[str, ConsensusLine]:
-        """Fetch read-only Kalshi KXNBATOTAL & KXNBAGAME markets for date_cst."""
+        """Fetch read-only Kalshi KXNBATOTAL & KXNBAGAME markets with liquidity filtering."""
         date_token = self._date_to_kalshi_token(date_cst)
         try:
             total_markets = self._fetch_kalshi_series_markets("KXNBATOTAL", date_token)
@@ -550,8 +662,8 @@ class LiveWebDataSource:
             print(f"[warn] Kalshi 公开行情抓取失败，已优雅降级跳过（不阻塞赛程/赛果）: {exc}")
             return {}
 
-        # Group total strikes by matchup
-        totals_by_matchup: dict[str, list[tuple[float, float | None]]] = {}
+        # Group total strikes by matchup: (strike, prob, spread)
+        totals_by_matchup: dict[str, list[tuple[float, float | None, float | None]]] = {}
         for m in total_markets:
             pair = self._parse_kalshi_matchup(str(m.get("event_ticker", "")), date_token)
             if not pair:
@@ -561,7 +673,8 @@ class LiveWebDataSource:
                 continue
             matchup = f"{pair[0]} @ {pair[1]}"
             prob = self._kalshi_implied_prob(m)
-            totals_by_matchup.setdefault(matchup, []).append((float(strike), prob))
+            spread = self._kalshi_market_spread(m)
+            totals_by_matchup.setdefault(matchup, []).append((float(strike), prob, spread))
 
         # Group moneyline probs by matchup
         ml_by_matchup: dict[str, dict[str, float]] = {}
@@ -583,16 +696,26 @@ class LiveWebDataSource:
         all_matchups = set(totals_by_matchup.keys()) | set(ml_by_matchup.keys())
         for matchup in sorted(all_matchups):
             strikes = totals_by_matchup.get(matchup, [])
-            priced_strikes = [(s, p) for s, p in strikes if p is not None]
+            priced_strikes = [(s, p, sp) for s, p, sp in strikes if p is not None]
+            # Prefer tight, non-degenerate quotes (spread <= 0.08 and 0.05 <= prob <= 0.95)
+            liquid_strikes = [
+                (s, p)
+                for s, p, sp in priced_strikes
+                if (sp is None or sp <= 0.08) and (0.05 <= p <= 0.95)
+            ]
+            active_strikes = liquid_strikes if liquid_strikes else [(s, p) for s, p, _ in priced_strikes]
+
             consensus_total: float | None = None
             shadow_total_pick = ""
             total_prob: float | None = None
+            strike_map: dict[float, float] = {}
 
-            if priced_strikes:
-                best_strike, best_prob = min(priced_strikes, key=lambda sp: abs(sp[1] - 0.5))
+            if active_strikes:
+                best_strike, best_prob = min(active_strikes, key=lambda sp: abs(sp[1] - 0.5))
                 consensus_total = best_strike
                 total_prob = best_prob
                 shadow_total_pick = "OVER" if best_prob >= 0.5 else "UNDER"
+                strike_map = {float(s): round(float(p), 4) for s, p in sorted(active_strikes)}
 
             ml_probs = ml_by_matchup.get(matchup, {})
             shadow_ml_pick = ""
@@ -613,6 +736,8 @@ class LiveWebDataSource:
                 total_implied_prob=total_prob,
                 ml_implied_prob=ml_prob,
                 source_url=f"{self.KALSHI_MARKETS_URL}?series_ticker=KXNBATOTAL",
+                kalshi_strikes=strike_map,
+                odds_source="Kalshi",
             )
         return lines
 
@@ -746,6 +871,45 @@ class LiveWebDataSource:
         return settlements
 
 
+def derive_bucket_probs_from_strikes(strikes: dict[float | str, float]) -> dict[str, float]:
+    """Interpolate real Kalshi survival probabilities P(Total > K) into 4 standard buckets.
+
+    Returns {} when fewer than 2 strikes are present or strikes do not bracket [215, 235].
+    """
+    pts = sorted((float(k), float(v)) for k, v in strikes.items() if v is not None)
+    if len(pts) < 2:
+        return {}
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    if xs[0] > 215.0 or xs[-1] < 235.0:
+        return {}
+
+    def _interp_survival(target: float) -> float:
+        for i in range(len(xs) - 1):
+            x0, x1 = xs[i], xs[i + 1]
+            if x0 <= target <= x1:
+                if x1 == x0:
+                    return ys[i]
+                t = (target - x0) / (x1 - x0)
+                return ys[i] + t * (ys[i + 1] - ys[i])
+        return ys[0] if target < xs[0] else ys[-1]
+
+    s215 = max(0.0, min(1.0, _interp_survival(215.0)))
+    s225 = max(0.0, min(1.0, _interp_survival(225.0)))
+    s235 = max(0.0, min(1.0, _interp_survival(235.0)))
+
+    raw = {
+        "<215": max(0.0, 1.0 - s215),
+        "215-225": max(0.0, s215 - s225),
+        "225-235": max(0.0, s225 - s235),
+        ">235": max(0.0, s235),
+    }
+    total_p = sum(raw.values())
+    if total_p <= 1e-6:
+        return {}
+    return {k: round(v / total_p, 4) for k, v in raw.items()}
+
+
 def run_morning_slate(
     source: SlateDataSource,
     date_cst: str,
@@ -758,6 +922,7 @@ def run_morning_slate(
     lines = source.fetch_consensus_totals(date_cst)
     active_params = get_active_model_params(db_path)
 
+    default_source = "Sample" if isinstance(source, LocalSampleDataSource) else "Kalshi"
     conn = get_connection(db_path)
     count = 0
     try:
@@ -765,7 +930,15 @@ def run_morning_slate(
             line = lines.get(game.matchup)
             inj = injuries.get(game.matchup, InjuryEntry(matchup=game.matchup))
             is_b2b = detect_b2b(conn, date_cst, game.matchup)
+            odds_source = ""
+            kalshi_strikes_json = ""
             if line is not None:
+                odds_source = default_source if isinstance(source, LocalSampleDataSource) else (line.odds_source or "Kalshi")
+                if line.kalshi_strikes:
+                    kalshi_strikes_json = json.dumps(
+                        {str(k): v for k, v in sorted(line.kalshi_strikes.items())},
+                        ensure_ascii=False,
+                    )
                 consensus: float | None = line.consensus_total
                 if consensus is not None:
                     low, high = compute_range(consensus, half_width=half_width)
@@ -813,6 +986,8 @@ def run_morning_slate(
                     "source_url": source_url,
                     "notes": note_str,
                     "is_b2b": is_b2b,
+                    "odds_source": odds_source,
+                    "kalshi_strikes_json": kalshi_strikes_json,
                     **pred,
                 },
             )

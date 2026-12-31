@@ -36,6 +36,8 @@ ADAPTIVE_COLUMNS = [
     ("pred_residual", "REAL"),
     ("pred_is_hit", "INTEGER"),
     ("is_b2b", "INTEGER NOT NULL DEFAULT 0"),
+    ("odds_source", "TEXT NOT NULL DEFAULT ''"),
+    ("kalshi_strikes_json", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 SCHEMA_SQL = """
@@ -64,6 +66,8 @@ CREATE TABLE IF NOT EXISTS games (
     pred_residual REAL,
     pred_is_hit INTEGER,
     is_b2b INTEGER NOT NULL DEFAULT 0,
+    odds_source TEXT NOT NULL DEFAULT '',
+    kalshi_strikes_json TEXT NOT NULL DEFAULT '',
     UNIQUE(date, matchup)
 );
 
@@ -337,6 +341,8 @@ def upsert_game(conn: sqlite3.Connection, record: dict[str, Any]) -> None:
         pred_residual,
         pred_is_hit,
         int(record.get("is_b2b", 0)),
+        str(record.get("odds_source", "") or ""),
+        str(record.get("kalshi_strikes_json", "") or ""),
     )
 
     conn.execute(
@@ -364,7 +370,9 @@ def upsert_game(conn: sqlite3.Connection, record: dict[str, Any]) -> None:
             pred_high=COALESCE(excluded.pred_high, games.pred_high),
             pred_residual=COALESCE(excluded.pred_residual, games.pred_residual),
             pred_is_hit=COALESCE(excluded.pred_is_hit, games.pred_is_hit),
-            is_b2b=MAX(games.is_b2b, excluded.is_b2b)
+            is_b2b=MAX(games.is_b2b, excluded.is_b2b),
+            odds_source=CASE WHEN excluded.odds_source != '' THEN excluded.odds_source ELSE games.odds_source END,
+            kalshi_strikes_json=CASE WHEN excluded.kalshi_strikes_json != '' THEN excluded.kalshi_strikes_json ELSE games.kalshi_strikes_json END
         """,
         values,
     )
