@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v1.7 -->
+<!-- VERSION: v1.8 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -357,9 +357,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.7</span></h1>
+      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.8</span></h1>
       <div class="sub" id="subtitle">Connecting to GitHub model & ESPN live data…</div>
-      <div class="ver-meta" id="appVersionMeta">Version v1.7 · Updated 2026-12-31 09:11 CST</div>
+      <div class="ver-meta" id="appVersionMeta">Version v1.8 · Updated 2026-12-31 09:25 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">Refresh</button>
   </div>
@@ -579,6 +579,7 @@
             minsLeftInPeriod,
             state, detail, remFrac,
             tipoffCST: formatTipoffCST(ev.date),
+            tipoffMs: Date.parse(ev.date) || null,
             paceProj: (state === "in" && remFrac < 0.94) ? ((aScore + hScore) / (1 - remFrac)) : null,
             threeStr: (a3 && h3) ? `${a3}% / ${h3}%` : "--",
             avg3: (a3n != null && h3n != null) ? (a3n + h3n) / 2 : null,
@@ -876,6 +877,9 @@
         return;
       }
       const sorted = [...predictions].sort((a, b) => {
+        const ta = liveMap[a.matchup]?.tipoffMs ?? Number.MAX_SAFE_INTEGER;
+        const tb = liveMap[b.matchup]?.tipoffMs ?? Number.MAX_SAFE_INTEGER;
+        if (ta !== tb) return ta - tb;
         const ra = classifyGameTier(a).rank;
         const rb = classifyGameTier(b).rank;
         if (ra !== rb) return ra - rb;
