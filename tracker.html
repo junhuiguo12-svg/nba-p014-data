@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- VERSION: v2.1 -->
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
@@ -36,7 +37,19 @@
       margin-bottom: 12px;
       gap: 10px;
     }
-    .header h1 { font-size: 18px; font-weight: 700; }
+    .header h1 { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .ver-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      color: #1d4ed8;
+      background: #dbeafe;
+      border: 1px solid #bfdbfe;
+      padding: 1px 7px;
+      border-radius: 999px;
+      letter-spacing: 0.2px;
+    }
+    .ver-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
     .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
     .btn {
       background: var(--primary);
@@ -251,8 +264,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 实时追踪看板</h1>
+      <h1>NBA P-014 实时追踪看板 <span class="ver-badge" id="appVersion">v2.1</span></h1>
       <div class="sub" id="subtitle">正在连接 GitHub 与 ESPN 实时数据…</div>
+      <div class="ver-meta" id="appVersionMeta">版本 v2.1 · 更新于 2026-12-30 20:08 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">一键更新</button>
   </div>
