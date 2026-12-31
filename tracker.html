@@ -110,18 +110,38 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 8px;
+      margin-bottom: 6px;
+      gap: 8px;
     }
     .matchup { font-size: 15px; font-weight: 700; }
+    .live-pill {
+      display: inline-block;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #f1f5f9;
+      color: #475569;
+      margin-left: 6px;
+      font-weight: 600;
+    }
+    .live-pill.in-progress { background: #fee2e2; color: #b91c1c; }
+    .live-pill.final { background: #e2e8f0; color: #1e293b; }
     .badge {
       padding: 3px 9px;
       border-radius: 999px;
       font-size: 12px;
       font-weight: 700;
+      white-space: nowrap;
     }
     .ok { background: var(--green-bg); color: var(--green); }
     .mid { background: var(--amber-bg); color: var(--amber); }
     .low { background: var(--red-bg); color: var(--red); }
+    .score-line {
+      font-size: 13px;
+      font-weight: 600;
+      color: #1e293b;
+      margin-bottom: 6px;
+    }
     .meta-row {
       display: flex;
       justify-content: space-between;
@@ -163,6 +183,17 @@
       border-radius: 2px;
       transform: translateX(-50%);
     }
+    .score-dot {
+      position: absolute;
+      top: 5px;
+      width: 12px;
+      height: 12px;
+      background: #dc2626;
+      border: 2px solid #fff;
+      border-radius: 50%;
+      transform: translateX(-50%);
+      box-shadow: 0 1px 2px rgba(0,0,0,0.25);
+    }
     .axis-labels {
       display: flex;
       justify-content: space-between;
@@ -175,18 +206,18 @@
       color: var(--muted);
       font-size: 12px;
       cursor: pointer;
-      margin-left: 8px;
+      margin-left: 6px;
     }
-    .status { font-size: 11px; color: var(--muted); margin-top: 6px; }
+    .status { font-size: 11px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
   </style>
 </head>
 <body>
   <div class="header">
     <div>
       <h1>NBA P-014 实时追踪看板</h1>
-      <div class="sub" id="subtitle">正在连接 GitHub 最新数据…</div>
+      <div class="sub" id="subtitle">正在连接 GitHub 与 ESPN 实时比分…</div>
     </div>
-    <button class="btn" onclick="fetchLatest(true)">一键更新</button>
+    <button class="btn" onclick="fetchAll(true)">一键更新</button>
   </div>
 
   <div class="banner">
@@ -203,7 +234,7 @@
       <div class="val" id="kpiCount">0</div>
     </div>
     <div class="kpi">
-      <div class="label">综合平均胜率</div>
+      <div class="label">实时综合胜率</div>
       <div class="val" id="kpiAvg">--</div>
     </div>
     <div class="kpi">
@@ -213,7 +244,7 @@
   </div>
 
   <div class="card">
-    <h2>手动录入投注单（自动匹配模型分布）</h2>
+    <h2>手动录入投注单（自动匹配模型分布 & 实时比分）</h2>
     <div class="form-row">
       <select id="matchupSelect" onchange="onSelectMatchup()"></select>
       <input type="number" step="0.5" id="lowInput" placeholder="最低总分" />
@@ -223,20 +254,32 @@
       <button class="btn" style="flex:1;" onclick="addEntry()">加入追踪单</button>
       <button class="btn btn-outline" onclick="clearEntries()">清空</button>
     </div>
-    <div class="status" id="fetchStatus">数据源：junhuiguo12-svg/nba-p014-data (防缓存 ?t=时间戳)</div>
+    <div class="status" id="fetchStatus">数据源：GitHub 模型预测 + ESPN 实时比分</div>
   </div>
 
   <div id="trackerList"></div>
 
   <script>
     const RAW_JSON_URL = "https://raw.githubusercontent.com/junhuiguo12-svg/nba-p014-data/main/prob_predictions.json";
+    const ESPN_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard";
     const STORAGE_KEY = "nba_p014_user_entries_v1";
 
-    let slateDate = "2026-12-30";
+    let slateDate = "";
     let predictions = [];
+    let liveMap = {}; // key: "AWY @ HOM" -> { away, home, awayScore, homeScore, total, state, detail, remFrac }
     let entries = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
 
-    // 简化高精度 Student-t (df=6) CDF，用于计算任意区间 [low, high] 的命中概率
+    // 球队缩写归一化（兼容 ESPN 与 NBA 常见写法）
+    const TEAM_NORM = {
+      NO: "NOP", NOP: "NOP",
+      GS: "GSW", GSW: "GSW",
+      NY: "NYK", NYK: "NYK",
+      SA: "SAS", SAS: "SAS",
+      UTAH: "UTA", UTA: "UTA",
+      WSH: "WAS", WAS: "WAS"
+    };
+    const normTeam = t => TEAM_NORM[t] || t;
+
     function studentT6CDF(x) {
       const df = 6;
       const s = Math.sqrt(df + x * x);
@@ -246,33 +289,92 @@
     }
 
     function intervalProb(low, high, mu, sigma) {
-      if (!sigma || sigma <= 0) return 0;
+      if (!sigma || sigma <= 0) return (mu >= low && mu <= high) ? 1 : 0;
       const z1 = (low - mu) / sigma;
       const z2 = (high - mu) / sigma;
       return Math.max(0, Math.min(1, studentT6CDF(z2) - studentT6CDF(z1)));
     }
 
-    async function fetchLatest(manual = false) {
+    // 解析 ESPN 剩余时间占全场 48 分钟的比例
+    function calcRemainingFraction(statusObj) {
+      const state = statusObj?.type?.state || "pre";
+      if (state === "pre") return 1.0;
+      if (state === "post") return 0.0;
+      const period = Number(statusObj?.period || 1);
+      const clockStr = String(statusObj?.displayClock || "12:00");
+      let minsLeftInPeriod = 12;
+      if (clockStr.includes(":")) {
+        const [m, s] = clockStr.split(":").map(Number);
+        minsLeftInPeriod = (m || 0) + (s || 0) / 60;
+      } else {
+        minsLeftInPeriod = (parseFloat(clockStr) || 0) / 60;
+      }
+      if (period > 4) {
+        // 加时赛按剩余少量波动处理
+        return Math.max(0.02, minsLeftInPeriod / 48);
+      }
+      const periodsLeft = Math.max(0, 4 - period);
+      const totalMinsLeft = periodsLeft * 12 + minsLeftInPeriod;
+      return Math.max(0.01, Math.min(1.0, totalMinsLeft / 48));
+    }
+
+    async function fetchAll(manual = false) {
       const statusEl = document.getElementById("fetchStatus");
-      statusEl.textContent = "正在拉取 GitHub 最新数据…";
+      statusEl.textContent = "正在同步 GitHub 模型数据与 ESPN 实时比分…";
+      let modelOk = false, liveOk = false;
+
       try {
-        const url = `${RAW_JSON_URL}?t=${Date.now()}`;
-        const res = await fetch(url, { cache: "no-store" });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const res = await fetch(`${RAW_JSON_URL}?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
         const data = await res.json();
         slateDate = data.date || "最新";
         predictions = data.predictions || [];
         document.getElementById("subtitle").textContent =
           `日期 ${slateDate} · 共 ${predictions.length} 场 · df=${data.model?.df ?? 6}`;
-        statusEl.textContent = `${manual ? "已手动刷新" : "自动同步成功"} · ${new Date().toLocaleTimeString()} · 来自 GitHub Raw`;
-        populateSelect();
-        render();
-      } catch (err) {
-        statusEl.textContent = `拉取失败（${err.message}），请确认网络可访问 GitHub Raw。`;
-        if (!predictions.length) {
-          document.getElementById("subtitle").textContent = "等待连接数据源…";
-        }
+        modelOk = true;
+      } catch (e) {
+        console.warn("GitHub fetch error:", e);
       }
+
+      try {
+        const res = await fetch(`${ESPN_URL}?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`ESPN HTTP ${res.status}`);
+        const espn = await res.json();
+        liveMap = {};
+        for (const ev of (espn.events || [])) {
+          const comp = ev.competitions?.[0];
+          if (!comp) continue;
+          const away = comp.competitors.find(c => c.homeAway === "away");
+          const home = comp.competitors.find(c => c.homeAway === "home");
+          if (!away || !home) continue;
+          const aAbbr = normTeam(away.team.abbreviation);
+          const hAbbr = normTeam(home.team.abbreviation);
+          const aScore = parseInt(away.score || "0", 10);
+          const hScore = parseInt(home.score || "0", 10);
+          const state = ev.status?.type?.state || "pre";
+          const detail = ev.status?.type?.shortDetail || "";
+          liveMap[`${aAbbr} @ ${hAbbr}`] = {
+            away: aAbbr,
+            home: hAbbr,
+            awayScore: aScore,
+            homeScore: hScore,
+            total: aScore + hScore,
+            state,
+            detail,
+            remFrac: calcRemainingFraction(ev.status)
+          };
+        }
+        liveOk = true;
+      } catch (e) {
+        console.warn("ESPN fetch error:", e);
+      }
+
+      statusEl.textContent =
+        `${manual ? "已手动更新" : "自动同步"} · ${new Date().toLocaleTimeString()} · ` +
+        `模型:${modelOk ? "成功" : "失败"} | 实时比分:${liveOk ? "成功" : "暂不可用"}`;
+
+      if (modelOk) populateSelect();
+      render();
     }
 
     function populateSelect() {
@@ -338,7 +440,29 @@
       const html = entries.map(e => {
         const p = predictions.find(x => x.matchup === e.matchup);
         if (!p) return "";
-        const prob = intervalProb(e.low, e.high, p.mu, p.sigma);
+        const live = liveMap[e.matchup];
+
+        // 计算盘中实时 mu / sigma / 命中率
+        let muEff = p.mu;
+        let sigmaEff = p.sigma;
+        let prob = intervalProb(e.low, e.high, muEff, sigmaEff);
+        let pillHtml = `<span class="live-pill">未开赛</span>`;
+        let scoreLine = "";
+
+        if (live && live.state === "in") {
+          muEff = live.total + live.remFrac * p.mu;
+          sigmaEff = p.sigma * Math.sqrt(live.remFrac);
+          prob = intervalProb(e.low, e.high, muEff, sigmaEff);
+          pillHtml = `<span class="live-pill in-progress">进行中 · ${live.detail}</span>`;
+          scoreLine = `<div class="score-line">即时比分：${live.away} ${live.awayScore} - ${live.homeScore} ${live.home}（当前总分 <strong>${live.total}</strong>）</div>`;
+        } else if (live && live.state === "post") {
+          muEff = live.total;
+          sigmaEff = 0;
+          prob = (live.total >= e.low && live.total <= e.high) ? 1 : 0;
+          pillHtml = `<span class="live-pill final">已完赛</span>`;
+          scoreLine = `<div class="score-line">终场比分：${live.away} ${live.awayScore} - ${live.homeScore} ${live.home}（总分 <strong>${live.total}</strong>）</div>`;
+        }
+
         sumP += prob; valid++;
         if (prob >= 0.7) safe++;
 
@@ -347,27 +471,32 @@
 
         const minAxis = 180, maxAxis = 270;
         const pos = v => Math.max(0, Math.min(100, ((v - minAxis) / (maxAxis - minAxis)) * 100));
-        const mLow = p.q10 ?? (p.mu - 18.5);
-        const mHigh = p.q90 ?? (p.mu + 18.5);
+        const mLow = p.q10 ?? (muEff - 18.5);
+        const mHigh = p.q90 ?? (muEff + 18.5);
+        const liveDot = (live && live.state !== "pre" && live.total >= minAxis && live.total <= maxAxis)
+          ? `<div class="score-dot" title="当前总分 ${live.total}" style="left:${pos(live.total)}%;"></div>`
+          : "";
 
         return `
           <div class="card">
             <div class="game-head">
               <div>
-                <span class="matchup">${e.matchup}</span>
+                <span class="matchup">${e.matchup}</span>${pillHtml}
                 <button class="remove-btn" onclick="removeEntry('${e.matchup}')">删除</button>
               </div>
-              <span class="badge ${cls}">胜率 ${pct}%</span>
+              <span class="badge ${cls}">${live?.state === "post" ? (prob === 1 ? "已命中" : "未命中") : `实时胜率 ${pct}%`}</span>
             </div>
+            ${scoreLine}
             <div class="meta-row">
               <span>买入区间: <strong>[${e.low.toFixed(1)}, ${e.high.toFixed(1)}]</strong></span>
-              <span>模型 μ=${p.mu.toFixed(1)} ± ${p.sigma.toFixed(1)}</span>
-              <span>盘口: ${p.consensus_total ?? "--"}</span>
+              <span>实时预测: <strong>μ=${muEff.toFixed(1)}</strong> ± ${sigmaEff.toFixed(1)}</span>
+              <span>赛前盘口: ${p.consensus_total ?? "--"}</span>
             </div>
             <div class="track-wrap">
               <div class="model-bar" style="left:${pos(mLow)}%; width:${Math.max(2, pos(mHigh) - pos(mLow))}%;"></div>
               <div class="user-bar" style="left:${pos(e.low)}%; width:${Math.max(2, pos(e.high) - pos(e.low))}%;"></div>
-              <div class="mu-dot" style="left:${pos(p.mu)}%;"></div>
+              <div class="mu-dot" title="实时预测中心 ${muEff.toFixed(1)}" style="left:${pos(muEff)}%;"></div>
+              ${liveDot}
             </div>
             <div class="axis-labels">
               <span>180</span><span>200</span><span>220</span><span>240</span><span>270</span>
@@ -382,7 +511,7 @@
       kpiSafe.textContent = String(safe);
     }
 
-    fetchLatest(false);
+    fetchAll(false);
   </script>
 </body>
 </html>
