@@ -444,20 +444,40 @@
     }
 
     function computeDynamicProjection(p, live) {
-      let muEff = p.mu;
-      let sigmaEff = p.sigma;
+      // 1. 优先读取 Antigravity 新算法的赛前中心与经验 70% 半宽
+      const baseCenter = (p.formula_center != null) ? p.formula_center : p.mu;
+      const baseHW = (p.formula_half_width != null)
+        ? p.formula_half_width
+        : ((p.pace10 != null)
+            ? (p.pace10 < 99.0 ? 17.7 : (p.pace10 <= 100.6 ? 19.5 : 20.6))
+            : 1.13 * p.sigma);
+
+      const baseSigma = baseHW / 1.13;
+
+      let muEff = baseCenter;
+      let sigmaEff = baseSigma;
+      let recLow = (p.exp70_low != null) ? p.exp70_low : (baseCenter - baseHW);
+      let recHigh = (p.exp70_high != null) ? p.exp70_high : (baseCenter + baseHW);
       let adjNotes = [];
 
+      if (p.pace10 != null) {
+        adjNotes.push(`Pace10=${p.pace10}`);
+      }
+      if (p.injury_flag === "EXTREME_CORE_OUT") {
+        adjNotes.push("极端缺核标记");
+      }
+
+      // 2. 如果比赛进行中，按新中心与新半宽做盘中动态收窄
       if (live && live.state === "in") {
         const elapsed = 1 - live.remFrac;
         const paceWeight = Math.min(0.65, elapsed * 0.85);
-        const paceRate = elapsed > 0.06 ? (live.total / elapsed) : p.mu;
-        const blendedRate = paceWeight * paceRate + (1 - paceWeight) * p.mu;
+        const paceRate = elapsed > 0.06 ? (live.total / elapsed) : baseCenter;
+        const blendedRate = paceWeight * paceRate + (1 - paceWeight) * baseCenter;
         let remExpected = live.remFrac * blendedRate;
 
         if (live.diff >= 18) {
           remExpected -= (live.diff >= 24 ? 5.5 : 3.0) * Math.min(1, live.remFrac * 2);
-          adjNotes.push(`分差${live.diff}分降速修正`);
+          adjNotes.push(`分差${live.diff}分降速`);
         }
 
         let volMult = 1.0;
@@ -467,20 +487,18 @@
         }
 
         muEff = live.total + remExpected;
-        sigmaEff = Math.max(2.0, p.sigma * Math.sqrt(live.remFrac) * volMult);
+        sigmaEff = Math.max(2.0, baseSigma * Math.sqrt(live.remFrac) * volMult);
+        const hw70 = 1.13 * sigmaEff;
+        recLow = muEff - hw70;
+        recHigh = muEff + hw70;
       } else if (live && live.state === "post") {
         muEff = live.total;
         sigmaEff = 0;
+        recLow = live.total;
+        recHigh = live.total;
       }
 
-      const hw70 = sigmaEff > 0 ? 1.13 * sigmaEff : 0;
-      return {
-        muEff,
-        sigmaEff,
-        recLow: muEff - hw70,
-        recHigh: muEff + hw70,
-        adjNotes
-      };
+      return { muEff, sigmaEff, recLow, recHigh, adjNotes };
     }
 
     function buildAdvice(e, proj, prob, live) {
@@ -527,7 +545,8 @@
       sel.innerHTML = predictions.map(p => {
         const live = liveMap[p.matchup];
         const timeTag = live?.tipoffCST ? `${live.tipoffCST} · ` : "";
-        return `<option value="${p.matchup}">${timeTag}${p.matchup} (μ=${p.mu.toFixed(1)})</option>`;
+        const c = (p.formula_center != null) ? p.formula_center : p.mu;
+        return `<option value="${p.matchup}">${timeTag}${p.matchup} (μ=${c.toFixed(1)})</option>`;
       }).join("");
       if (prev && predictions.some(p => p.matchup === prev)) sel.value = prev;
       onSelectMatchup();
@@ -537,8 +556,10 @@
       const m = document.getElementById("matchupSelect").value;
       const p = predictions.find(x => x.matchup === m);
       if (!p) return;
-      document.getElementById("lowInput").value = p.q10 ? p.q10.toFixed(1) : (p.mu - 18.5).toFixed(1);
-      document.getElementById("highInput").value = p.q90 ? p.q90.toFixed(1) : (p.mu + 18.5).toFixed(1);
+      const low = p.exp70_low ?? p.q10 ?? (p.mu - 18.5);
+      const high = p.exp70_high ?? p.q90 ?? (p.mu + 18.5);
+      document.getElementById("lowInput").value = low.toFixed(1);
+      document.getElementById("highInput").value = high.toFixed(1);
     }
 
     function addEntry() {
@@ -626,6 +647,7 @@
           ? `<div class="score-dot" title="当前总分 ${live.total}" style="left:${pos(live.total)}%;"></div>`
           : "";
         const adjText = proj.adjNotes.length ? ` · 已含：${proj.adjNotes.join("、")}` : "";
+        const diffNoteHtml = p.diff_note ? `<div style="margin-top:4px;color:#475569;">解读：${p.diff_note}</div>` : "";
 
         return `
           <div class="card">
@@ -639,6 +661,7 @@
             <div class="advice-box ${advice.cls}">
               <div class="advice-title">${advice.title}</div>
               <div>${advice.desc}${adjText}</div>
+              ${diffNoteHtml}
             </div>
             ${scoreBox}
             <div class="meta-row">
