@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v1.12 -->
+<!-- VERSION: v1.13 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -389,9 +389,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.12</span></h1>
+      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.13</span></h1>
       <div class="sub" id="subtitle">Connecting to GitHub model & ESPN live data…</div>
-      <div class="ver-meta" id="appVersionMeta">Version v1.12 · Updated 2026-12-31 13:31 CST</div>
+      <div class="ver-meta" id="appVersionMeta">Version v1.13 · Updated 2026-12-31 14:15 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">Refresh</button>
   </div>
@@ -627,7 +627,9 @@
             state, detail, remFrac,
             tipoffCST: formatTipoffCST(ev.date),
             tipoffMs: Date.parse(ev.date) || null,
-            paceProj: (state === "in" && remFrac < 0.94) ? ((aScore + hScore) / (1 - remFrac)) : null,
+            paceProj: (state === "in" && remFrac < 0.90)
+              ? Math.max(160, Math.min(290, (aScore + hScore) / (1 - remFrac)))
+              : null,
             threeStr: (a3 && h3) ? `${a3}% / ${h3}%` : "--",
             avg3: (a3n != null && h3n != null) ? (a3n + h3n) / 2 : null,
             fgStr: (aFg && hFg) ? `${aFg}% / ${hFg}%` : "--"
@@ -768,7 +770,7 @@
             remExpected += regAdj;
             adjNotes.push(`Cold 3PT reg (+${Math.round(regAdj)})`);
           }
-          if (live.avg3 >= 44 || live.avg3 <= 27) {
+          if (elapsed > 0.12 && (live.avg3 >= 44 || live.avg3 <= 27)) {
             volMult *= 1.12;
             adjNotes.push(`High 3PT var (${Math.round(live.avg3)}%)`);
           }
@@ -1130,9 +1132,11 @@
 
           const aSm = renderTeamLogo(live.away, live.awayLogo, "team-logo-sm");
           const hSm = renderTeamLogo(live.home, live.homeLogo, "team-logo-sm");
-          const paceVal = live.paceProj ? Math.round(live.paceProj) : live.total;
+          const paceVal = live.state === "post"
+            ? live.total
+            : (live.paceProj != null ? Math.round(live.paceProj) : null);
           const dkVal = live.dkTotal != null ? Math.round(live.dkTotal) : null;
-          const paceDiffWarn = live.state === "in" && dkVal != null && Math.abs(paceVal - dkVal) >= 5;
+          const paceDiffWarn = live.state === "in" && paceVal != null && dkVal != null && Math.abs(paceVal - dkVal) >= 5;
           const baseCenterTrend = (p.formula_center != null) ? p.formula_center : p.mu;
           const trend = computeScoringTrend(live, baseCenterTrend, true);
           scoreBox = `
@@ -1144,7 +1148,7 @@
               <div class="factor-grid">
                 <div class="factor${paceDiffWarn ? " warn" : ""}">
                   <div class="f-label">Pace Proj</div>
-                  <div class="f-val">${paceVal}</div>
+                  <div class="f-val">${paceVal != null ? paceVal : "--"}</div>
                   <div class="f-sub">DK ${dkVal != null ? dkVal : "--"}</div>
                 </div>
                 <div class="factor" title="${trend.title}">
