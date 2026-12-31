@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- VERSION: v1.11 -->
+<!-- VERSION: v1.12 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -107,9 +107,28 @@
     .card h2 { font-size: 14px; margin-bottom: 10px; }
     .form-row {
       display: grid;
-      grid-template-columns: 1.8fr 0.9fr 0.9fr;
+      grid-template-columns: minmax(0, 1fr) 86px 86px;
       gap: 8px;
       margin-bottom: 10px;
+    }
+    .form-row input[type="number"] {
+      text-align: center;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      padding: 8px 6px;
+    }
+    @media (max-width: 560px) {
+      .form-row {
+        grid-template-columns: 1fr 1fr;
+      }
+      .form-row .combo-wrap {
+        grid-column: 1 / -1;
+      }
+      .form-row input[type="number"] {
+        font-size: 15px;
+        padding: 9px 10px;
+        min-height: 40px;
+      }
     }
     select, input {
       width: 100%;
@@ -370,9 +389,9 @@
 <body>
   <div class="header">
     <div>
-      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.11</span></h1>
+      <h1>NBA P-014 Live Tracker <span class="ver-badge" id="appVersion">v1.12</span></h1>
       <div class="sub" id="subtitle">Connecting to GitHub model & ESPN live data…</div>
-      <div class="ver-meta" id="appVersionMeta">Version v1.11 · Updated 2026-12-31 13:13 CST</div>
+      <div class="ver-meta" id="appVersionMeta">Version v1.12 · Updated 2026-12-31 13:31 CST</div>
     </div>
     <button class="btn" onclick="fetchAll(true)">Refresh</button>
   </div>
