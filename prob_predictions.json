@@ -30,12 +30,12 @@
       "consensus_total": 214.5,
       "recommendation": "正期望模拟信号 (Edge +9.1%, Fractional Kelly 2.84% | 纯统计不下单)",
       "pace10": 97.1,
-      "formula_center": 216.4,
+      "formula_center": 215.5,
       "formula_half_width": 17.7,
-      "exp70_low": 198.7,
-      "exp70_high": 234.1,
+      "exp70_low": 197.8,
+      "exp70_high": 233.2,
       "injury_flag": "EXTREME_CORE_OUT",
-      "diff_note": "公式高出盘口 +1.9，核心缺阵可能已被盘口消化"
+      "diff_note": "极端缺核已按70%权重锚定盘口，与盘口基本吻合"
     },
     {
       "game_id": "2026-12-30_WAS_TOR",
@@ -59,12 +59,12 @@
       "consensus_total": 218.5,
       "recommendation": "正期望模拟信号 (Edge +5.4%, Fractional Kelly 1.70% | 纯统计不下单)",
       "pace10": 98.3,
-      "formula_center": 219.2,
+      "formula_center": 218.9,
       "formula_half_width": 17.7,
-      "exp70_low": 201.5,
-      "exp70_high": 236.9,
+      "exp70_low": 201.2,
+      "exp70_high": 236.6,
       "injury_flag": "EXTREME_CORE_OUT",
-      "diff_note": "基本吻合（低效率/缺核已反映在盘口中）"
+      "diff_note": "极端缺核已按70%权重锚定盘口，与盘口基本吻合"
     },
     {
       "game_id": "2026-12-30_BOS_CHI",
@@ -88,12 +88,12 @@
       "consensus_total": 226.5,
       "recommendation": "正期望模拟信号 (Edge +7.1%, Fractional Kelly 2.62% | 纯统计不下单)",
       "pace10": 100.1,
-      "formula_center": 231.2,
+      "formula_center": 230.6,
       "formula_half_width": 19.5,
-      "exp70_low": 211.7,
-      "exp70_high": 250.7,
+      "exp70_low": 211.1,
+      "exp70_high": 250.1,
       "injury_flag": "NORMAL",
-      "diff_note": "健康盘且公式高出盘口 +4.7（偏高节奏）"
+      "diff_note": "健康盘融合平滑，高于盘口 +4.1（偏高节奏）"
     },
     {
       "game_id": "2026-12-30_PHI_PHX",
@@ -122,7 +122,7 @@
       "exp70_low": 200.9,
       "exp70_high": 236.3,
       "injury_flag": "NORMAL",
-      "diff_note": "健康盘且公式低于盘口 -1.9（偏慢节奏）"
+      "diff_note": "健康盘融合平滑，低于盘口 -1.9（偏慢节奏）"
     },
     {
       "game_id": "2026-12-30_NYK_UTA",
@@ -146,12 +146,12 @@
       "consensus_total": 225.5,
       "recommendation": "正期望模拟信号 (Edge +6.7%, Fractional Kelly 2.11% | 纯统计不下单)",
       "pace10": 98.0,
-      "formula_center": 225.4,
+      "formula_center": 225.3,
       "formula_half_width": 17.7,
-      "exp70_low": 207.7,
-      "exp70_high": 243.1,
+      "exp70_low": 207.6,
+      "exp70_high": 243.0,
       "injury_flag": "EXTREME_CORE_OUT",
-      "diff_note": "基本吻合（低效率/缺核已反映在盘口中）"
+      "diff_note": "极端缺核已按70%权重锚定盘口，与盘口基本吻合"
     },
     {
       "game_id": "2026-12-30_HOU_GSW",
@@ -175,12 +175,12 @@
       "consensus_total": 220.5,
       "recommendation": "正期望模拟信号 (Edge +9.8%, Fractional Kelly 3.16% | 纯统计不下单)",
       "pace10": 97.9,
-      "formula_center": 225.0,
+      "formula_center": 222.1,
       "formula_half_width": 17.7,
-      "exp70_low": 207.3,
-      "exp70_high": 242.7,
+      "exp70_low": 204.4,
+      "exp70_high": 239.8,
       "injury_flag": "EXTREME_CORE_OUT",
-      "diff_note": "公式高出盘口 +4.5，核心缺阵可能已被盘口消化"
+      "diff_note": "极端缺核已按70%权重锚定盘口，中心仍高于盘口 +1.6"
     }
   ]
 }
