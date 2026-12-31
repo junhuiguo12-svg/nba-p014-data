@@ -1,0 +1,884 @@
+"""Data-fetching interfaces, live NBA/Odds/PDF providers, and dry-run pipeline."""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import re
+import statistics
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Protocol
+from zoneinfo import ZoneInfo
+
+from scripts.config import CHICAGO_TZ, DATA_DIR, DB_PATH, DEFAULT_HALF_WIDTH
+from scripts.model import get_active_model_params, predict_game
+from scripts.store import compute_range, detect_b2b, get_connection, settle_game, upsert_game
+
+EASTERN_TZ = ZoneInfo("America/New_York")
+
+DEFAULT_NBA_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://www.nba.com/",
+    "Origin": "https://www.nba.com",
+}
+
+STATS_NBA_HEADERS = {
+    **DEFAULT_NBA_HEADERS,
+    "x-nba-stats-origin": "stats",
+    "x-nba-stats-token": "true",
+}
+
+# Mapping from full NBA team names (The Odds API) to standard 3-letter tricodes
+TEAM_NAME_TO_TRICODE = {
+    "Atlanta Hawks": "ATL",
+    "Boston Celtics": "BOS",
+    "Brooklyn Nets": "BKN",
+    "Charlotte Hornets": "CHA",
+    "Chicago Bulls": "CHI",
+    "Cleveland Cavaliers": "CLE",
+    "Dallas Mavericks": "DAL",
+    "Denver Nuggets": "DEN",
+    "Detroit Pistons": "DET",
+    "Golden State Warriors": "GSW",
+    "Houston Rockets": "HOU",
+    "Indiana Pacers": "IND",
+    "Los Angeles Clippers": "LAC",
+    "LA Clippers": "LAC",
+    "Los Angeles Lakers": "LAL",
+    "Memphis Grizzlies": "MEM",
+    "Miami Heat": "MIA",
+    "Milwaukee Bucks": "MIL",
+    "Minnesota Timberwolves": "MIN",
+    "New Orleans Pelicans": "NOP",
+    "New York Knicks": "NYK",
+    "Oklahoma City Thunder": "OKC",
+    "Orlando Magic": "ORL",
+    "Philadelphia 76ers": "PHI",
+    "Phoenix Suns": "PHX",
+    "Portland Trail Blazers": "POR",
+    "Sacramento Kings": "SAC",
+    "San Antonio Spurs": "SAS",
+    "Toronto Raptors": "TOR",
+    "Utah Jazz": "UTA",
+    "Washington Wizards": "WAS",
+}
+
+
+@dataclass
+class ScheduleGame:
+    date: str
+    matchup: str
+    tipoff_cst: str
+    source_url: str = ""
+
+
+@dataclass
+class InjuryEntry:
+    matchup: str
+    injury_flag: str = "NORMAL"
+    notes: str = ""
+
+
+@dataclass
+class ConsensusLine:
+    matchup: str
+    consensus_total: float | None = None
+    shadow_total_pick: str = ""
+    shadow_ml_pick: str = ""
+    total_implied_prob: float | None = None
+    ml_implied_prob: float | None = None
+    source_url: str = ""
+
+
+@dataclass
+class SettlementEntry:
+    matchup: str
+    final_score: str
+    actual_total: int
+    shadow_total: str = ""
+    shadow_ml: str = ""
+
+
+class SlateDataSource(Protocol):
+    """Abstract interface for NBA P-014 data providers."""
+
+    def fetch_schedule(self, date_cst: str) -> list[ScheduleGame]: ...
+
+    def fetch_injury_report(self, date_cst: str) -> dict[str, InjuryEntry]: ...
+
+    def fetch_consensus_totals(self, date_cst: str) -> dict[str, ConsensusLine]: ...
+
+    def fetch_settlements(self, date_cst: str) -> list[SettlementEntry]: ...
+
+
+class LocalSampleDataSource:
+    """Dry-run data source backed by a local JSON fixture."""
+
+    def __init__(self, fixture_path: Path) -> None:
+        self.fixture_path = fixture_path
+        self._payload = json.loads(fixture_path.read_text(encoding="utf-8"))
+
+    def fetch_schedule(self, date_cst: str) -> list[ScheduleGame]:
+        if self._payload.get("date") != date_cst:
+            return []
+        return [
+            ScheduleGame(
+                date=date_cst,
+                matchup=item["matchup"],
+                tipoff_cst=item["tipoff_cst"],
+                source_url=item.get("source_url", ""),
+            )
+            for item in self._payload.get("schedule", [])
+        ]
+
+    def fetch_injury_report(self, date_cst: str) -> dict[str, InjuryEntry]:
+        if self._payload.get("date") != date_cst:
+            return {}
+        return {
+            item["matchup"]: InjuryEntry(
+                matchup=item["matchup"],
+                injury_flag=item.get("injury_flag", "NORMAL"),
+                notes=item.get("notes", ""),
+            )
+            for item in self._payload.get("injuries", [])
+        }
+
+    def fetch_consensus_totals(self, date_cst: str) -> dict[str, ConsensusLine]:
+        if self._payload.get("date") != date_cst:
+            return {}
+        return {
+            item["matchup"]: ConsensusLine(
+                matchup=item["matchup"],
+                consensus_total=float(item["consensus_total"]),
+                shadow_total_pick=item.get("shadow_total_pick", ""),
+                shadow_ml_pick=item.get("shadow_ml_pick", ""),
+                source_url=item.get("source_url", ""),
+            )
+            for item in self._payload.get("consensus_totals", [])
+        }
+
+    def fetch_settlements(self, date_cst: str) -> list[SettlementEntry]:
+        if self._payload.get("date") != date_cst:
+            return []
+        return [
+            SettlementEntry(
+                matchup=item["matchup"],
+                final_score=item["final_score"],
+                actual_total=int(item["actual_total"]),
+                shadow_total=item.get("shadow_total", ""),
+                shadow_ml=item.get("shadow_ml", ""),
+            )
+            for item in self._payload.get("settlements", [])
+        ]
+
+
+def _http_get_bytes(
+    url: str,
+    headers: dict[str, str] | None = None,
+    retries: int = 3,
+    backoff: float = 1.5,
+    timeout: float = 12.0,
+) -> bytes:
+    """Fetch URL bytes with retry/backoff for transient 429/5xx/network errors."""
+    req_headers = headers or DEFAULT_NBA_HEADERS
+    last_err: Exception | None = None
+    for attempt in range(retries):
+        req = urllib.request.Request(url, headers=req_headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            last_err = exc
+            if exc.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
+                time.sleep(backoff * (2**attempt))
+                continue
+            raise
+        except (urllib.error.URLError, TimeoutError) as exc:
+            last_err = exc
+            if attempt < retries - 1:
+                time.sleep(backoff * (2**attempt))
+                continue
+            raise
+    assert last_err is not None
+    raise last_err
+
+
+def _utc_iso_to_chicago(utc_str: str) -> tuple[str, str]:
+    """Convert ISO-8601 UTC timestamp to (YYYY-MM-DD, 'YYYY-MM-DD HH:MM CST/CDT') in Chicago."""
+    dt_utc = datetime.fromisoformat(utc_str.replace("Z", "+00:00"))
+    dt_chi = dt_utc.astimezone(CHICAGO_TZ)
+    tz_abbr = dt_chi.tzname() or "CST"
+    return dt_chi.strftime("%Y-%m-%d"), f"{dt_chi.strftime('%Y-%m-%d %H:%M')} {tz_abbr}"
+
+
+def parse_injury_pdf_bytes(pdf_bytes: bytes, source_url: str = "") -> dict[str, InjuryEntry]:
+    """Parse an NBA official injury report PDF into per-matchup InjuryEntry records."""
+    import pdfplumber
+
+    full_text_lines: list[str] = []
+    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+        for page in pdf.pages:
+            text = page.extract_text() or ""
+            full_text_lines.extend(text.splitlines())
+
+    # Matchup header pattern: e.g. "12/27/2026 03:30(ET) OKC@HOU ..." or "06:00(ET) BKN@NYK ..."
+    matchup_re = re.compile(r"(?:\d{2}/\d{2}/\d{4}\s+)?\d{2}:\d{2}\(ET\)\s+([A-Z]{2,3})@([A-Z]{2,3})\b")
+    out_players: dict[str, list[str]] = {}
+    non_gleague_outs: dict[str, list[str]] = {}
+    current_matchup: str | None = None
+
+    for raw_line in full_text_lines:
+        line = raw_line.strip()
+        if not line or line.startswith("Injury Report:") or line.startswith("GameDate ") or line.startswith("Page"):
+            continue
+
+        m = matchup_re.search(line)
+        if m:
+            current_matchup = f"{m.group(1)} @ {m.group(2)}"
+            out_players.setdefault(current_matchup, [])
+            non_gleague_outs.setdefault(current_matchup, [])
+
+        if current_matchup is None:
+            continue
+
+        if " Out " in f" {line} ":
+            # Extract player name token before " Out "
+            prefix = line.split(" Out ", 1)[0].strip()
+            # Player names are formatted like "Last,First" or "LastJr.,First"
+            name_match = re.search(r"([A-Za-zÀ-ÿ'’\.-]+,[A-Za-zÀ-ÿ'’\.-]+)$", prefix)
+            player_name = name_match.group(1) if name_match else prefix.split()[-1]
+            out_players[current_matchup].append(player_name)
+            if "GLeague" not in line and "G League" not in line:
+                non_gleague_outs[current_matchup].append(player_name)
+
+    entries: dict[str, InjuryEntry] = {}
+    for matchup, all_outs in out_players.items():
+        core_outs = non_gleague_outs.get(matchup, [])
+        flag = "EXTREME_CORE_OUT" if len(core_outs) >= 4 else "NORMAL"
+        sample_names = ", ".join(core_outs[:5]) if core_outs else "无核心Out"
+        notes = f"伤病PDF({len(core_outs)}非G联盟Out/{len(all_outs)}总Out): {sample_names}"
+        if source_url:
+            notes = f"{notes} | {source_url.rsplit('/', 1)[-1]}"
+        entries[matchup] = InjuryEntry(matchup=matchup, injury_flag=flag, notes=notes)
+    return entries
+
+
+class LiveWebDataSource:
+    """Live data provider using cdn.nba.com, stats.nba.com, ak-static.cms.nba.com, and The Odds API."""
+
+    INJURY_REPORT_SLOTS = (
+        "08_00PM",
+        "05_00PM",
+        "01_00PM",
+        "11_00AM",
+        "09_00AM",
+        "05_00AM",
+        "01_00AM",
+    )
+
+    ESPN_SCOREBOARD_URL = (
+        "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard"
+    )
+    ESPN_ABBR_TO_TRICODE = {
+        "GS": "GSW",
+        "NO": "NOP",
+        "NY": "NYK",
+        "SA": "SAS",
+        "UTAH": "UTA",
+        "WSH": "WAS",
+    }
+
+    @classmethod
+    def _normalize_espn_abbr(cls, abbr: str) -> str:
+        code = abbr.strip().upper()
+        return cls.ESPN_ABBR_TO_TRICODE.get(code, code)
+
+    def _fetch_espn_scoreboard(self, date_cst: str) -> tuple[dict[str, Any], str]:
+        date_compact = date_cst.replace("-", "")
+        url = f"{self.ESPN_SCOREBOARD_URL}?dates={date_compact}"
+        payload = json.loads(
+            _http_get_bytes(
+                url,
+                headers={"User-Agent": DEFAULT_NBA_HEADERS["User-Agent"], "Accept": "application/json"},
+                retries=2,
+                timeout=10.0,
+            ).decode("utf-8")
+        )
+        return payload, url
+
+    def fetch_schedule(self, date_cst: str) -> list[ScheduleGame]:
+        """Fetch NBA schedule for date_cst (America/Chicago) with ESPN fallback."""
+        errors: list[str] = []
+
+        # 1) Primary: cdn.nba.com full league schedule
+        sched_url = "https://cdn.nba.com/static/json/staticData/scheduleLeagueV2.json"
+        try:
+            payload = json.loads(_http_get_bytes(sched_url, DEFAULT_NBA_HEADERS, retries=1, timeout=6.0).decode("utf-8"))
+            games: list[ScheduleGame] = []
+            for day_block in payload.get("leagueSchedule", {}).get("gameDates", []):
+                for g in day_block.get("games", []):
+                    utc_ts = g.get("gameDateTimeUTC")
+                    if not utc_ts:
+                        continue
+                    g_date_cst, tipoff_cst = _utc_iso_to_chicago(utc_ts)
+                    if g_date_cst != date_cst:
+                        continue
+                    away = g["awayTeam"]["teamTricode"]
+                    home = g["homeTeam"]["teamTricode"]
+                    games.append(
+                        ScheduleGame(
+                            date=date_cst,
+                            matchup=f"{away} @ {home}",
+                            tipoff_cst=tipoff_cst,
+                            source_url=sched_url,
+                        )
+                    )
+            return games
+        except Exception as exc:
+            errors.append(f"cdn.nba.com scheduleLeagueV2: {exc}")
+
+        # 2) Secondary: cdn.nba.com todaysScoreboard_00.json
+        sb_url = "https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json"
+        try:
+            payload = json.loads(_http_get_bytes(sb_url, DEFAULT_NBA_HEADERS, retries=1, timeout=6.0).decode("utf-8"))
+            games = []
+            for g in payload.get("scoreboard", {}).get("games", []):
+                utc_ts = g.get("gameTimeUTC")
+                if not utc_ts:
+                    continue
+                g_date_cst, tipoff_cst = _utc_iso_to_chicago(utc_ts)
+                if g_date_cst != date_cst:
+                    continue
+                away = g["awayTeam"]["teamTricode"]
+                home = g["homeTeam"]["teamTricode"]
+                games.append(
+                    ScheduleGame(
+                        date=date_cst,
+                        matchup=f"{away} @ {home}",
+                        tipoff_cst=tipoff_cst,
+                        source_url=sb_url,
+                    )
+                )
+            return games
+        except Exception as exc:
+            errors.append(f"cdn.nba.com todaysScoreboard: {exc}")
+
+        # 3) Tertiary: stats.nba.com scoreboardv2
+        dt = datetime.strptime(date_cst, "%Y-%m-%d")
+        stats_url = (
+            "https://stats.nba.com/stats/scoreboardv2"
+            f"?GameDate={urllib.parse.quote(dt.strftime('%m/%d/%Y'))}&LeagueID=00&DayOffset=0"
+        )
+        try:
+            payload = json.loads(_http_get_bytes(stats_url, STATS_NBA_HEADERS, retries=1, timeout=5.0).decode("utf-8"))
+            return self._parse_stats_scoreboard_schedule(payload, date_cst, stats_url)
+        except Exception as exc:
+            errors.append(f"stats.nba.com scoreboardv2: {exc}")
+
+        # 4) Fallback: ESPN public scoreboard JSON API
+        try:
+            payload, espn_url = self._fetch_espn_scoreboard(date_cst)
+            games = []
+            for ev in payload.get("events", []):
+                comps = ev.get("competitions", [])
+                if not comps:
+                    continue
+                teams = {
+                    c["homeAway"]: self._normalize_espn_abbr(c["team"]["abbreviation"])
+                    for c in comps[0].get("competitors", [])
+                }
+                if "away" not in teams or "home" not in teams:
+                    continue
+                utc_ts = ev.get("date", "")
+                if utc_ts:
+                    g_date_cst, tipoff_cst = _utc_iso_to_chicago(utc_ts)
+                else:
+                    g_date_cst, tipoff_cst = date_cst, f"{date_cst} TBD CST"
+                games.append(
+                    ScheduleGame(
+                        date=g_date_cst,
+                        matchup=f"{teams['away']} @ {teams['home']}",
+                        tipoff_cst=tipoff_cst,
+                        source_url=espn_url,
+                    )
+                )
+            print(f"[info] NBA 官网接口不可达，已自动回退至 ESPN Scoreboard API（获取 {len(games)} 场）。")
+            return games
+        except Exception as exc:
+            errors.append(f"site.api.espn.com scoreboard: {exc}")
+
+        raise RuntimeError("Failed to fetch NBA schedule from all endpoints: " + "; ".join(errors))
+
+    @staticmethod
+    def _parse_stats_scoreboard_schedule(
+        payload: dict[str, Any], date_cst: str, source_url: str
+    ) -> list[ScheduleGame]:
+        result_sets = {rs["name"]: rs for rs in payload.get("resultSets", [])}
+        header_rs = result_sets.get("GameHeader", {})
+        line_rs = result_sets.get("LineScore", {})
+        h_idx = {col: i for i, col in enumerate(header_rs.get("headers", []))}
+        l_idx = {col: i for i, col in enumerate(line_rs.get("headers", []))}
+
+        team_by_id: dict[int, str] = {}
+        for row in line_rs.get("rowSet", []):
+            team_by_id[int(row[l_idx["TEAM_ID"]])] = str(row[l_idx["TEAM_ABBREVIATION"]])
+
+        games: list[ScheduleGame] = []
+        for row in header_rs.get("rowSet", []):
+            away = team_by_id.get(int(row[h_idx["VISITOR_TEAM_ID"]]), "AWY")
+            home = team_by_id.get(int(row[h_idx["HOME_TEAM_ID"]]), "HME")
+            status_text = str(row[h_idx.get("GAME_STATUS_TEXT", 0)] or "").strip()
+            games.append(
+                ScheduleGame(
+                    date=date_cst,
+                    matchup=f"{away} @ {home}",
+                    tipoff_cst=f"{date_cst} {status_text} (ET/CST)",
+                    source_url=source_url,
+                )
+            )
+        return games
+
+    def fetch_injury_report(self, date_cst: str) -> dict[str, InjuryEntry]:
+        """Fetch and parse latest available NBA official injury report PDF for date_cst."""
+        for slot in self.INJURY_REPORT_SLOTS:
+            url = f"https://ak-static.cms.nba.com/referee/injury/Injury-Report_{date_cst}_{slot}.pdf"
+            try:
+                pdf_bytes = _http_get_bytes(url, DEFAULT_NBA_HEADERS, retries=2, timeout=12.0)
+                return parse_injury_pdf_bytes(pdf_bytes, source_url=url)
+            except urllib.error.HTTPError as exc:
+                if exc.code in (403, 404):
+                    continue
+                raise
+        return {}
+
+    KALSHI_MARKETS_URL = "https://api.elections.kalshi.com/trade-api/v2/markets"
+
+    @staticmethod
+    def _date_to_kalshi_token(date_cst: str) -> str:
+        """Convert YYYY-MM-DD to Kalshi event date token like 26DEC27."""
+        dt = datetime.strptime(date_cst, "%Y-%m-%d")
+        return dt.strftime("%y%b%d").upper()
+
+    @staticmethod
+    def _kalshi_implied_prob(market: dict[str, Any]) -> float | None:
+        """Convert Kalshi yes_bid/yes_ask/last_price (cents or dollars) to implied probability [0, 1]."""
+
+        def _to_prob(cents_key: str, dollars_key: str) -> float | None:
+            if market.get(cents_key) is not None:
+                return float(market[cents_key]) / 100.0
+            if market.get(dollars_key) is not None:
+                return float(market[dollars_key])
+            return None
+
+        bid_p = _to_prob("yes_bid", "yes_bid_dollars")
+        ask_p = _to_prob("yes_ask", "yes_ask_dollars")
+        last_p = _to_prob("last_price", "last_price_dollars")
+
+        if (
+            bid_p is not None
+            and ask_p is not None
+            and bid_p <= ask_p
+            and (bid_p > 0.0 or ask_p < 1.0)
+        ):
+            # Avoid unquoted 0.00 / 1.00 empty books
+            if not (bid_p == 0.0 and ask_p == 1.0):
+                return round((bid_p + ask_p) / 2.0, 4)
+
+        if last_p is not None and 0.0 < last_p < 1.0:
+            return round(last_p, 4)
+        return None
+
+    def _fetch_kalshi_series_markets(
+        self, series_ticker: str, date_token: str, max_pages: int = 4
+    ) -> list[dict[str, Any]]:
+        """Read-only pagination of Kalshi public markets filtered by event date token."""
+        matched: list[dict[str, Any]] = []
+        cursor: str | None = None
+        for _ in range(max_pages):
+            params = {"series_ticker": series_ticker, "limit": "200"}
+            if cursor:
+                params["cursor"] = cursor
+            url = f"{self.KALSHI_MARKETS_URL}?{urllib.parse.urlencode(params)}"
+            payload = json.loads(
+                _http_get_bytes(
+                    url,
+                    headers={"User-Agent": DEFAULT_NBA_HEADERS["User-Agent"], "Accept": "application/json"},
+                    retries=2,
+                    timeout=10.0,
+                ).decode("utf-8")
+            )
+            for m in payload.get("markets", []):
+                if date_token in str(m.get("event_ticker", "")):
+                    matched.append(m)
+            cursor = payload.get("cursor")
+            if not cursor:
+                break
+        return matched
+
+    @staticmethod
+    def _parse_kalshi_matchup(event_ticker: str, date_token: str) -> tuple[str, str] | None:
+        """Extract (AWAY, HOME) tricodes from e.g. KXNBATOTAL-26DEC27UTASAC."""
+        marker = f"-{date_token}"
+        if marker not in event_ticker:
+            return None
+        suffix = event_ticker.split(marker, 1)[1]
+        if len(suffix) == 6 and suffix.isalpha():
+            return suffix[:3], suffix[3:]
+        return None
+
+    def fetch_consensus_totals(self, date_cst: str) -> dict[str, ConsensusLine]:
+        """Fetch read-only Kalshi KXNBATOTAL & KXNBAGAME markets for date_cst."""
+        date_token = self._date_to_kalshi_token(date_cst)
+        try:
+            total_markets = self._fetch_kalshi_series_markets("KXNBATOTAL", date_token)
+            game_markets = self._fetch_kalshi_series_markets("KXNBAGAME", date_token)
+        except Exception as exc:
+            print(f"[warn] Kalshi 公开行情抓取失败，已优雅降级跳过（不阻塞赛程/赛果）: {exc}")
+            return {}
+
+        # Group total strikes by matchup
+        totals_by_matchup: dict[str, list[tuple[float, float | None]]] = {}
+        for m in total_markets:
+            pair = self._parse_kalshi_matchup(str(m.get("event_ticker", "")), date_token)
+            if not pair:
+                continue
+            strike = m.get("floor_strike")
+            if strike is None:
+                continue
+            matchup = f"{pair[0]} @ {pair[1]}"
+            prob = self._kalshi_implied_prob(m)
+            totals_by_matchup.setdefault(matchup, []).append((float(strike), prob))
+
+        # Group moneyline probs by matchup
+        ml_by_matchup: dict[str, dict[str, float]] = {}
+        for m in game_markets:
+            pair = self._parse_kalshi_matchup(str(m.get("event_ticker", "")), date_token)
+            if not pair:
+                continue
+            away, home = pair
+            matchup = f"{away} @ {home}"
+            ticker = str(m.get("ticker", ""))
+            team_code = ticker.rsplit("-", 1)[-1]
+            if team_code not in (away, home):
+                continue
+            prob = self._kalshi_implied_prob(m)
+            if prob is not None:
+                ml_by_matchup.setdefault(matchup, {})[team_code] = prob
+
+        lines: dict[str, ConsensusLine] = {}
+        all_matchups = set(totals_by_matchup.keys()) | set(ml_by_matchup.keys())
+        for matchup in sorted(all_matchups):
+            strikes = totals_by_matchup.get(matchup, [])
+            priced_strikes = [(s, p) for s, p in strikes if p is not None]
+            consensus_total: float | None = None
+            shadow_total_pick = ""
+            total_prob: float | None = None
+
+            if priced_strikes:
+                best_strike, best_prob = min(priced_strikes, key=lambda sp: abs(sp[1] - 0.5))
+                consensus_total = best_strike
+                total_prob = best_prob
+                shadow_total_pick = "OVER" if best_prob >= 0.5 else "UNDER"
+
+            ml_probs = ml_by_matchup.get(matchup, {})
+            shadow_ml_pick = ""
+            ml_prob: float | None = None
+            if ml_probs:
+                best_team, best_ml_prob = max(ml_probs.items(), key=lambda kv: kv[1])
+                shadow_ml_pick = best_team
+                ml_prob = best_ml_prob
+
+            if consensus_total is None and not shadow_ml_pick:
+                continue
+
+            lines[matchup] = ConsensusLine(
+                matchup=matchup,
+                consensus_total=consensus_total,
+                shadow_total_pick=shadow_total_pick,
+                shadow_ml_pick=shadow_ml_pick,
+                total_implied_prob=total_prob,
+                ml_implied_prob=ml_prob,
+                source_url=f"{self.KALSHI_MARKETS_URL}?series_ticker=KXNBATOTAL",
+            )
+        return lines
+
+    def fetch_settlements(self, date_cst: str) -> list[SettlementEntry]:
+        """Fetch final scores for completed games on date_cst with ESPN fallback."""
+        errors: list[str] = []
+        sb_url = "https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json"
+        try:
+            payload = json.loads(_http_get_bytes(sb_url, DEFAULT_NBA_HEADERS, retries=1, timeout=6.0).decode("utf-8"))
+            settlements: list[SettlementEntry] = []
+            for g in payload.get("scoreboard", {}).get("games", []):
+                if int(g.get("gameStatus", 0)) != 3:
+                    continue
+                utc_ts = g.get("gameTimeUTC")
+                if utc_ts:
+                    g_date_cst, _ = _utc_iso_to_chicago(utc_ts)
+                    if g_date_cst != date_cst:
+                        continue
+                away = g["awayTeam"]["teamTricode"]
+                home = g["homeTeam"]["teamTricode"]
+                away_pts = int(g["awayTeam"]["score"])
+                home_pts = int(g["homeTeam"]["score"])
+                if home_pts >= away_pts:
+                    score_str = f"{home} {home_pts}-{away_pts} {away}"
+                else:
+                    score_str = f"{away} {away_pts}-{home_pts} {home}"
+                settlements.append(
+                    SettlementEntry(
+                        matchup=f"{away} @ {home}",
+                        final_score=score_str,
+                        actual_total=away_pts + home_pts,
+                    )
+                )
+            return settlements
+        except Exception as exc:
+            errors.append(f"cdn.nba.com todaysScoreboard: {exc}")
+
+        dt = datetime.strptime(date_cst, "%Y-%m-%d")
+        stats_url = (
+            "https://stats.nba.com/stats/scoreboardv2"
+            f"?GameDate={urllib.parse.quote(dt.strftime('%m/%d/%Y'))}&LeagueID=00&DayOffset=0"
+        )
+        try:
+            payload = json.loads(_http_get_bytes(stats_url, STATS_NBA_HEADERS, retries=1, timeout=5.0).decode("utf-8"))
+            return self._parse_stats_scoreboard_settlements(payload)
+        except Exception as exc:
+            errors.append(f"stats.nba.com scoreboardv2: {exc}")
+
+        # Fallback: ESPN public scoreboard JSON API
+        try:
+            payload, _ = self._fetch_espn_scoreboard(date_cst)
+            settlements = []
+            for ev in payload.get("events", []):
+                comps = ev.get("competitions", [])
+                if not comps:
+                    continue
+                comp = comps[0]
+                status_type = comp.get("status", {}).get("type", {})
+                if not status_type.get("completed") and status_type.get("state") != "post":
+                    continue
+                by_side: dict[str, tuple[str, int]] = {}
+                for c in comp.get("competitors", []):
+                    abbr = self._normalize_espn_abbr(c["team"]["abbreviation"])
+                    pts = int(c.get("score", 0))
+                    by_side[c["homeAway"]] = (abbr, pts)
+                if "away" not in by_side or "home" not in by_side:
+                    continue
+                away_abbr, away_pts = by_side["away"]
+                home_abbr, home_pts = by_side["home"]
+                score_str = (
+                    f"{home_abbr} {home_pts}-{away_pts} {away_abbr}"
+                    if home_pts >= away_pts
+                    else f"{away_abbr} {away_pts}-{home_pts} {home_abbr}"
+                )
+                settlements.append(
+                    SettlementEntry(
+                        matchup=f"{away_abbr} @ {home_abbr}",
+                        final_score=score_str,
+                        actual_total=away_pts + home_pts,
+                    )
+                )
+            print(f"[info] NBA 官网赛果不可达，已自动回退至 ESPN Scoreboard API（已完赛 {len(settlements)} 场）。")
+            return settlements
+        except Exception as exc:
+            errors.append(f"site.api.espn.com scoreboard: {exc}")
+
+        raise RuntimeError(
+            "Failed to fetch NBA settlements from all endpoints: " + "; ".join(errors)
+        )
+
+    @staticmethod
+    def _parse_stats_scoreboard_settlements(payload: dict[str, Any]) -> list[SettlementEntry]:
+        result_sets = {rs["name"]: rs for rs in payload.get("resultSets", [])}
+        header_rs = result_sets.get("GameHeader", {})
+        line_rs = result_sets.get("LineScore", {})
+        h_idx = {col: i for i, col in enumerate(header_rs.get("headers", []))}
+        l_idx = {col: i for i, col in enumerate(line_rs.get("headers", []))}
+
+        team_info: dict[tuple[str, int], tuple[str, int]] = {}
+        for row in line_rs.get("rowSet", []):
+            gid = str(row[l_idx["GAME_ID"]])
+            tid = int(row[l_idx["TEAM_ID"]])
+            abbr = str(row[l_idx["TEAM_ABBREVIATION"]])
+            pts = row[l_idx["PTS"]]
+            if pts is not None:
+                team_info[(gid, tid)] = (abbr, int(pts))
+
+        settlements: list[SettlementEntry] = []
+        for row in header_rs.get("rowSet", []):
+            if int(row[h_idx["GAME_STATUS_ID"]]) != 3:
+                continue
+            gid = str(row[h_idx["GAME_ID"]])
+            away_id = int(row[h_idx["VISITOR_TEAM_ID"]])
+            home_id = int(row[h_idx["HOME_TEAM_ID"]])
+            if (gid, away_id) not in team_info or (gid, home_id) not in team_info:
+                continue
+            away_abbr, away_pts = team_info[(gid, away_id)]
+            home_abbr, home_pts = team_info[(gid, home_id)]
+            score_str = (
+                f"{home_abbr} {home_pts}-{away_pts} {away_abbr}"
+                if home_pts >= away_pts
+                else f"{away_abbr} {away_pts}-{home_pts} {home_abbr}"
+            )
+            settlements.append(
+                SettlementEntry(
+                    matchup=f"{away_abbr} @ {home_abbr}",
+                    final_score=score_str,
+                    actual_total=away_pts + home_pts,
+                )
+            )
+        return settlements
+
+
+def run_morning_slate(
+    source: SlateDataSource,
+    date_cst: str,
+    db_path: Path = DB_PATH,
+    half_width: float = DEFAULT_HALF_WIDTH,
+) -> int:
+    """Fetch schedule, injury flags, and consensus totals; write baseline & adaptive ranges."""
+    schedule = source.fetch_schedule(date_cst)
+    injuries = source.fetch_injury_report(date_cst)
+    lines = source.fetch_consensus_totals(date_cst)
+    active_params = get_active_model_params(db_path)
+
+    conn = get_connection(db_path)
+    count = 0
+    try:
+        for game in schedule:
+            line = lines.get(game.matchup)
+            inj = injuries.get(game.matchup, InjuryEntry(matchup=game.matchup))
+            is_b2b = detect_b2b(conn, date_cst, game.matchup)
+            if line is not None:
+                consensus: float | None = line.consensus_total
+                if consensus is not None:
+                    low, high = compute_range(consensus, half_width=half_width)
+                    pred = predict_game(
+                        active_params,
+                        consensus_total=consensus,
+                        injury_flag=inj.injury_flag,
+                        is_b2b=is_b2b,
+                    )
+                else:
+                    low, high = None, None
+                    pred = {}
+                shadow_total = f"{line.shadow_total_pick}:PENDING" if line.shadow_total_pick else ""
+                shadow_ml = f"{line.shadow_ml_pick}:PENDING" if line.shadow_ml_pick else ""
+                source_url = line.source_url or game.source_url
+                prob_parts = []
+                if line.total_implied_prob is not None:
+                    prob_parts.append(f"Kalshi总分P={line.total_implied_prob*100:.1f}%")
+                if line.ml_implied_prob is not None and line.shadow_ml_pick:
+                    prob_parts.append(f"Kalshi独赢{line.shadow_ml_pick}={line.ml_implied_prob*100:.1f}%")
+                if is_b2b:
+                    prob_parts.append("B2B")
+                note_str = " | ".join(p for p in [inj.notes, ", ".join(prob_parts)] if p)
+            else:
+                consensus = None
+                low, high = None, None
+                pred = {}
+                shadow_total = ""
+                shadow_ml = ""
+                source_url = game.source_url
+                note_str = inj.notes
+
+            upsert_game(
+                conn,
+                {
+                    "date": date_cst,
+                    "matchup": game.matchup,
+                    "tipoff_cst": game.tipoff_cst,
+                    "consensus_total": consensus,
+                    "range_low": low,
+                    "range_high": high,
+                    "injury_flag": inj.injury_flag,
+                    "shadow_total": shadow_total,
+                    "shadow_ml": shadow_ml,
+                    "source_url": source_url,
+                    "notes": note_str,
+                    "is_b2b": is_b2b,
+                    **pred,
+                },
+            )
+            count += 1
+    finally:
+        conn.close()
+    return count
+
+
+def run_evening_settlement(
+    source: SlateDataSource,
+    date_cst: str,
+    db_path: Path = DB_PATH,
+) -> int:
+    """Fetch final scores and settle existing games in DB."""
+    settlements = source.fetch_settlements(date_cst)
+    conn = get_connection(db_path)
+    settled_count = 0
+    try:
+        for item in settlements:
+            settle_game(
+                conn,
+                date=date_cst,
+                matchup=item.matchup,
+                final_score=item.final_score,
+                actual_total=item.actual_total,
+                shadow_total=item.shadow_total,
+                shadow_ml=item.shadow_ml,
+            )
+            settled_count += 1
+    finally:
+        conn.close()
+    return settled_count
+
+
+def today_chicago_str() -> str:
+    """Return current date in America/Chicago (YYYY-MM-DD)."""
+    return datetime.now(CHICAGO_TZ).strftime("%Y-%m-%d")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="NBA P-014 slate fetcher & live/dry-run runner")
+    parser.add_argument("--mode", choices=("morning", "settle"), required=True)
+    parser.add_argument("--date", type=str, default=today_chicago_str(), help="YYYY-MM-DD (CST)")
+    parser.add_argument("--dry-run", action="store_true", help="Use local sample fixture")
+    parser.add_argument(
+        "--fixture",
+        type=Path,
+        default=DATA_DIR / "sample_slate_2026_12_27.json",
+        help="Path to local JSON fixture for --dry-run",
+    )
+    parser.add_argument("--db", type=Path, default=DB_PATH, help="SQLite DB path")
+    parser.add_argument("--half-width", type=float, default=DEFAULT_HALF_WIDTH)
+    args = parser.parse_args()
+
+    source: SlateDataSource = (
+        LocalSampleDataSource(args.fixture) if args.dry_run else LiveWebDataSource()
+    )
+
+    if args.mode == "morning":
+        n = run_morning_slate(source, args.date, db_path=args.db, half_width=args.half_width)
+        print(f"[morning] Upserted {n} game(s) for {args.date} (CST) into {args.db}")
+    else:
+        n = run_evening_settlement(source, args.date, db_path=args.db)
+        print(f"[settle] Settled {n} game(s) for {args.date} (CST) in {args.db}")
+
+
+if __name__ == "__main__":
+    main()

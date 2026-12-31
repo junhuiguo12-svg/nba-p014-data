@@ -1,0 +1,398 @@
+"""Daily bridge connecting ProbabilisticNBATotalModel to the NBA P-014 SQLite pipeline.
+
+Pure-statistics mode only: never places trades or touches frozen balances.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from scripts.config import DATA_DIR, DB_PATH, DEFAULT_HALF_WIDTH, Z_70_PERCENT
+from scripts.features import build_feature_matrix
+from scripts.prob_model import DEFAULT_SCORE_BUCKETS, ProbabilisticNBATotalModel, student_t_range_prob
+from scripts.store import fetch_games, get_connection
+
+REAL_GAMES_CSV = DATA_DIR / "nba_real_games.csv"
+DEFAULT_PROB_JSON = Path("reports/prob_predictions.json")
+
+# Empirical 2-feature total center formula fitted on 4,169 real regular-season games (2023-24..2026-27)
+FORMULA_INTERCEPT = -131.66
+FORMULA_COEF_PACE10 = 1.728
+FORMULA_COEF_RTG10 = 0.828
+
+_EXTRA_PROB_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("pace10", "REAL"),
+    ("formula_center", "REAL"),
+    ("formula_half_width", "REAL"),
+    ("exp70_low", "REAL"),
+    ("exp70_high", "REAL"),
+    ("injury_flag", "TEXT"),
+    ("diff_note", "TEXT"),
+)
+
+
+def pace10_half_width(pace10: float) -> float:
+    """Empirical 70% interval half-width by expected Pace10 tier."""
+    if pace10 < 99.0:
+        return 17.7
+    if pace10 <= 100.6:
+        return 19.5
+    return 20.6
+
+
+def compute_formula_range(
+    pace10: float,
+    total_rtg10: float,
+    *,
+    mu: float | None = None,
+    consensus_total: float | None = None,
+    injury_flag: str = "NORMAL",
+) -> tuple[float, float, float, float]:
+    """Return (formula_center, formula_half_width, exp70_low, exp70_high).
+
+    - Raw 2-feature center: intercept + coef_pace * pace10 + coef_rtg * total_rtg10
+    - NORMAL (or when mu is provided): 50/50 blend with Ridge+LGB mu
+    - EXTREME_CORE_OUT with consensus_total: 70% anchored to market + 30% blended center
+    """
+    raw_center = FORMULA_INTERCEPT + FORMULA_COEF_PACE10 * pace10 + FORMULA_COEF_RTG10 * total_rtg10
+    blended = (0.5 * float(mu) + 0.5 * raw_center) if mu is not None else raw_center
+
+    if injury_flag == "EXTREME_CORE_OUT" and consensus_total is not None:
+        center = 0.7 * float(consensus_total) + 0.3 * blended
+    else:
+        center = blended
+
+    hw = pace10_half_width(pace10)
+    center_r = round(float(center), 1)
+    hw_r = round(float(hw), 1)
+    return center_r, hw_r, round(center_r - hw_r, 1), round(center_r + hw_r, 1)
+
+
+def compute_diff_note(
+    formula_center: float,
+    consensus_total: float | None,
+    injury_flag: str,
+    pace10: float,
+) -> str:
+    """Generate concise Chinese interpretation including center-point weighting basis."""
+    is_extreme = injury_flag == "EXTREME_CORE_OUT"
+    if consensus_total is None:
+        if is_extreme:
+            return "极端缺核但暂无市场盘口，暂按融合平滑中心显示"
+        return "健康盘融合平滑；暂无市场盘口，仅显示 Pace10 经验区间"
+
+    basis = "极端缺核已按70%权重锚定盘口" if is_extreme else "健康盘融合平滑"
+    diff = formula_center - float(consensus_total)
+    abs_diff = abs(diff)
+    if abs_diff <= 1.5:
+        if is_extreme:
+            return f"{basis}，与盘口基本吻合"
+        return f"{basis}，与盘口基本吻合"
+    if diff > 0:
+        if is_extreme:
+            return f"{basis}，中心仍高于盘口 +{diff:.1f}"
+        pace_tag = "偏高节奏" if pace10 >= 99.5 else "偏高总分"
+        return f"{basis}，高于盘口 +{diff:.1f}（{pace_tag}）"
+    # diff < 0
+    if is_extreme:
+        return f"{basis}，中心低于盘口 {diff:.1f}，需防低分"
+    return f"{basis}，低于盘口 {diff:.1f}（偏慢节奏）"
+
+
+def _ensure_prob_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS prob_predictions (
+            game_id TEXT NOT NULL,
+            date TEXT NOT NULL,
+            matchup TEXT NOT NULL,
+            mu_ridge REAL,
+            mu_lgb REAL,
+            mu REAL,
+            sigma REAL,
+            q10 REAL,
+            q90 REAL,
+            p_lt_215 REAL,
+            p_215_225 REAL,
+            p_225_235 REAL,
+            p_gt_235 REAL,
+            best_bucket TEXT,
+            best_p_model REAL,
+            best_p_market REAL,
+            best_edge REAL,
+            best_frac_kelly REAL,
+            consensus_total REAL,
+            recommendation TEXT,
+            pace10 REAL,
+            formula_center REAL,
+            formula_half_width REAL,
+            exp70_low REAL,
+            exp70_high REAL,
+            injury_flag TEXT,
+            diff_note TEXT,
+            PRIMARY KEY (game_id)
+        )
+        """
+    )
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(prob_predictions)").fetchall()}
+    for col_name, col_type in _EXTRA_PROB_COLUMNS:
+        if col_name not in existing:
+            conn.execute(f"ALTER TABLE prob_predictions ADD COLUMN {col_name} {col_type}")
+    conn.commit()
+
+
+def _parse_matchup_teams(matchup: str) -> tuple[str | None, str | None]:
+    """Parse 'AWY @ HOM' into (away, home)."""
+    text = str(matchup or "").strip()
+    if " @ " in text:
+        away, home = text.split(" @ ", 1)
+        return away.strip().upper(), home.strip().upper()
+    return None, None
+
+
+def _build_upcoming_row(
+    hist_raw: pd.DataFrame,
+    game_id: str,
+    game_date: str,
+    away_team: str,
+    home_team: str,
+) -> pd.DataFrame:
+    """Append a placeholder row for an upcoming game so build_feature_matrix uses strictly prior games."""
+    prior = hist_raw[pd.to_datetime(hist_raw["date"]) < pd.to_datetime(game_date)].copy()
+    if prior.empty:
+        return pd.DataFrame()
+    latest_season = int(prior["season"].max())
+    placeholder = pd.DataFrame(
+        [
+            {
+                "game_id": f"UPCOMING_{game_id}",
+                "date": pd.to_datetime(game_date),
+                "season": latest_season,
+                "home_team": home_team,
+                "away_team": away_team,
+                "home_pts": 115.0,
+                "away_pts": 115.0,
+                "home_pace": float(prior["home_pace"].median()),
+                "away_pace": float(prior["away_pace"].median()),
+                "home_off_rtg": float(prior["home_off_rtg"].median()),
+                "home_def_rtg": float(prior["home_def_rtg"].median()),
+                "away_off_rtg": float(prior["away_off_rtg"].median()),
+                "away_def_rtg": float(prior["away_def_rtg"].median()),
+                "home_3par": float(prior["home_3par"].median()),
+                "away_3par": float(prior["away_3par"].median()),
+                "home_ftr": float(prior["home_ftr"].median()),
+                "away_ftr": float(prior["away_ftr"].median()),
+            }
+        ]
+    )
+    return pd.concat([prior, placeholder], ignore_index=True)
+
+
+def _reference_market_probs(consensus_total: float | None, df: float = 6.0) -> dict[str, float]:
+    """Compute reference bucket implied probabilities centered on consensus_total."""
+    if consensus_total is None:
+        return {}
+    market_sigma = DEFAULT_HALF_WIDTH / Z_70_PERCENT
+    return {
+        label: student_t_range_prob(
+            mu=float(consensus_total), sigma=market_sigma, low=lo, high=hi, df=df
+        )
+        for label, lo, hi in DEFAULT_SCORE_BUCKETS
+    }
+
+
+def score_slate_probabilities(
+    db_path: Path = DB_PATH,
+    target_date: str | None = None,
+    hist_csv: Path = REAL_GAMES_CSV,
+    out_json: Path = DEFAULT_PROB_JSON,
+    df: float = 6.0,
+    lgb_weight: float = 0.15,
+    conformal_target: float = 0.66,
+) -> list[dict[str, Any]]:
+    """Train tuned probabilistic model on real history and score slate games in SQLite."""
+    if not hist_csv.exists():
+        return []
+
+    hist_raw = pd.read_csv(hist_csv)
+    hist_raw["date"] = pd.to_datetime(hist_raw["date"])
+    hist_feat = build_feature_matrix(hist_raw).sort_values(["date", "game_id"]).reset_index(drop=True)
+
+    model = ProbabilisticNBATotalModel(
+        df=df,
+        lgb_weight=lgb_weight,
+        conformal_target=conformal_target,
+    ).fit(hist_feat)
+
+    conn = get_connection(db_path)
+    try:
+        _ensure_prob_table(conn)
+        games = fetch_games(conn, date=target_date) if target_date else fetch_games(conn)
+        results: list[dict[str, Any]] = []
+
+        # Keep team-history lookups fast by indexing prior rows up to max game date
+        for g in games:
+            away, home = _parse_matchup_teams(str(g.get("matchup", "")))
+            if not away or not home:
+                continue
+            gid = str(g.get("game_id") or f"{g['date']}_{away}_{home}")
+            combined = _build_upcoming_row(hist_raw, gid, str(g["date"]), away, home)
+            if combined.empty:
+                continue
+            feat_all = build_feature_matrix(combined)
+            target_feat = feat_all[feat_all["game_id"] == f"UPCOMING_{gid}"]
+            if target_feat.empty:
+                continue
+
+            pred = model.predict_distribution(target_feat).iloc[0]
+            mu = float(pred["mu"])
+            sigma = float(pred["sigma"])
+            cons = g.get("consensus_total")
+            mkt_probs = _reference_market_probs(float(cons) if cons is not None else None, df=df)
+            signals = model.price_game_ranges(mu=mu, sigma=sigma, market_probs=mkt_probs)
+
+            bucket_map = {s.bucket: s.p_model for s in signals}
+            best_sig = max(
+                signals,
+                key=lambda s: (s.edge if s.edge is not None else -1.0, s.p_model),
+            )
+
+            pace10 = round(float(target_feat["expected_pace_10"].iloc[0]), 1)
+            total_rtg10 = float(target_feat["expected_total_rtg_10"].iloc[0])
+            injury_flag = str(g.get("injury_flag") or "NORMAL")
+            cons_val = float(cons) if cons is not None else None
+            formula_center, formula_half_width, exp70_low, exp70_high = compute_formula_range(
+                pace10=float(target_feat["expected_pace_10"].iloc[0]),
+                total_rtg10=total_rtg10,
+                mu=mu,
+                consensus_total=cons_val,
+                injury_flag=injury_flag,
+            )
+            diff_note = compute_diff_note(
+                formula_center=formula_center,
+                consensus_total=cons_val,
+                injury_flag=injury_flag,
+                pace10=pace10,
+            )
+
+            rec = {
+                "game_id": gid,
+                "date": str(g["date"]),
+                "matchup": str(g["matchup"]),
+                "mu_ridge": float(pred["mu_ridge"]),
+                "mu_lgb": float(pred["mu_lgb"]),
+                "mu": mu,
+                "sigma": sigma,
+                "q10": float(pred["q10"]),
+                "q90": float(pred["q90"]),
+                "p_lt_215": float(bucket_map.get("<215", 0.0)),
+                "p_215_225": float(bucket_map.get("215-225", 0.0)),
+                "p_225_235": float(bucket_map.get("225-235", 0.0)),
+                "p_gt_235": float(bucket_map.get(">235", 0.0)),
+                "best_bucket": best_sig.bucket,
+                "best_p_model": float(best_sig.p_model),
+                "best_p_market": float(best_sig.p_market) if best_sig.p_market is not None else None,
+                "best_edge": float(best_sig.edge) if best_sig.edge is not None else None,
+                "best_frac_kelly": float(best_sig.fractional_kelly),
+                "consensus_total": float(cons) if cons is not None else None,
+                "recommendation": best_sig.recommendation,
+                "pace10": pace10,
+                "formula_center": formula_center,
+                "formula_half_width": formula_half_width,
+                "exp70_low": exp70_low,
+                "exp70_high": exp70_high,
+                "injury_flag": injury_flag,
+                "diff_note": diff_note,
+            }
+            results.append(rec)
+
+            conn.execute(
+                """
+                INSERT INTO prob_predictions (
+                    game_id, date, matchup, mu_ridge, mu_lgb, mu, sigma, q10, q90,
+                    p_lt_215, p_215_225, p_225_235, p_gt_235,
+                    best_bucket, best_p_model, best_p_market, best_edge, best_frac_kelly,
+                    consensus_total, recommendation,
+                    pace10, formula_center, formula_half_width, exp70_low, exp70_high,
+                    injury_flag, diff_note
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(game_id) DO UPDATE SET
+                    date=excluded.date, matchup=excluded.matchup,
+                    mu_ridge=excluded.mu_ridge, mu_lgb=excluded.mu_lgb,
+                    mu=excluded.mu, sigma=excluded.sigma, q10=excluded.q10, q90=excluded.q90,
+                    p_lt_215=excluded.p_lt_215, p_215_225=excluded.p_215_225,
+                    p_225_235=excluded.p_225_235, p_gt_235=excluded.p_gt_235,
+                    best_bucket=excluded.best_bucket, best_p_model=excluded.best_p_model,
+                    best_p_market=excluded.best_p_market, best_edge=excluded.best_edge,
+                    best_frac_kelly=excluded.best_frac_kelly,
+                    consensus_total=excluded.consensus_total,
+                    recommendation=excluded.recommendation,
+                    pace10=excluded.pace10,
+                    formula_center=excluded.formula_center,
+                    formula_half_width=excluded.formula_half_width,
+                    exp70_low=excluded.exp70_low,
+                    exp70_high=excluded.exp70_high,
+                    injury_flag=excluded.injury_flag,
+                    diff_note=excluded.diff_note
+                """,
+                (
+                    rec["game_id"], rec["date"], rec["matchup"],
+                    rec["mu_ridge"], rec["mu_lgb"], rec["mu"], rec["sigma"],
+                    rec["q10"], rec["q90"],
+                    rec["p_lt_215"], rec["p_215_225"], rec["p_225_235"], rec["p_gt_235"],
+                    rec["best_bucket"], rec["best_p_model"], rec["best_p_market"],
+                    rec["best_edge"], rec["best_frac_kelly"],
+                    rec["consensus_total"], rec["recommendation"],
+                    rec["pace10"], rec["formula_center"], rec["formula_half_width"],
+                    rec["exp70_low"], rec["exp70_high"],
+                    rec["injury_flag"], rec["diff_note"],
+                ),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    if out_json:
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        out_json.write_text(
+            json.dumps(
+                {
+                    "date": target_date,
+                    "model": {
+                        "df": df,
+                        "lgb_weight": lgb_weight,
+                        "conformal_target": conformal_target,
+                        "sigma_multiplier": round(float(model.sigma_multiplier), 4),
+                        "train_games": int(len(hist_feat)),
+                    },
+                    "predictions": results,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    return results
+
+
+def fetch_prob_predictions(db_path: Path = DB_PATH, date: str | None = None) -> list[dict[str, Any]]:
+    """Read stored probabilistic predictions for reporting / UI."""
+    conn = get_connection(db_path)
+    try:
+        _ensure_prob_table(conn)
+        if date:
+            cur = conn.execute(
+                "SELECT * FROM prob_predictions WHERE date = ? ORDER BY matchup", (date,)
+            )
+        else:
+            cur = conn.execute("SELECT * FROM prob_predictions ORDER BY date DESC, matchup")
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, row)) for row in cur.fetchall()]
+    finally:
+        conn.close()
