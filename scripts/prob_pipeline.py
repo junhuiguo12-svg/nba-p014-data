@@ -34,6 +34,9 @@ _EXTRA_PROB_COLUMNS: tuple[tuple[str, str], ...] = (
     ("exp70_high", "REAL"),
     ("injury_flag", "TEXT"),
     ("diff_note", "TEXT"),
+    ("actual_total", "REAL"),
+    ("formula_residual", "REAL"),
+    ("formula_is_hit", "INTEGER"),
 )
 
 
@@ -396,3 +399,52 @@ def fetch_prob_predictions(db_path: Path = DB_PATH, date: str | None = None) -> 
         return [dict(zip(cols, row)) for row in cur.fetchall()]
     finally:
         conn.close()
+
+
+def settle_prob_predictions(db_path: Path = DB_PATH, date: str | None = None) -> int:
+    """Grade prob_predictions Pace10 anchored intervals [exp70_low, exp70_high] against settled games."""
+    conn = get_connection(db_path)
+    try:
+        _ensure_prob_table(conn)
+        if date:
+            rows = conn.execute(
+                """
+                SELECT p.game_id, p.formula_center, p.exp70_low, p.exp70_high, g.actual_total
+                FROM prob_predictions p
+                INNER JOIN games g ON p.date = g.date AND p.matchup = g.matchup
+                WHERE p.date = ? AND g.actual_total IS NOT NULL
+                """,
+                (date,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT p.game_id, p.formula_center, p.exp70_low, p.exp70_high, g.actual_total
+                FROM prob_predictions p
+                INNER JOIN games g ON p.date = g.date AND p.matchup = g.matchup
+                WHERE g.actual_total IS NOT NULL
+                """
+            ).fetchall()
+
+        updated = 0
+        for row in rows:
+            act = float(row["actual_total"])
+            center = row["formula_center"]
+            lo = row["exp70_low"]
+            hi = row["exp70_high"]
+            resid = round(act - float(center), 2) if center is not None else None
+            is_hit = int(float(lo) <= act <= float(hi)) if (lo is not None and hi is not None) else None
+            conn.execute(
+                """
+                UPDATE prob_predictions
+                SET actual_total = ?, formula_residual = ?, formula_is_hit = ?
+                WHERE game_id = ?
+                """,
+                (act, resid, is_hit, row["game_id"]),
+            )
+            updated += 1
+        conn.commit()
+        return updated
+    finally:
+        conn.close()
+

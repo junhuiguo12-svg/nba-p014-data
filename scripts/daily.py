@@ -24,7 +24,7 @@ from scripts.fetch_slate import (
 )
 import time
 from scripts.model import auto_improve_on_settle
-from scripts.prob_pipeline import REAL_GAMES_CSV, score_slate_probabilities
+from scripts.prob_pipeline import REAL_GAMES_CSV, score_slate_probabilities, settle_prob_predictions
 from scripts.publish_github import publish_reports_to_github
 from scripts.report import generate_dashboard_png, generate_html_report
 from scripts.resilience import is_transient_network_error, record_run_status, wait_for_dns
@@ -221,6 +221,7 @@ def main() -> None:
             conn.close()
         _refresh_real_history_if_live(args.dry_run)
         prob_rows = score_slate_probabilities(db_path=args.db, target_date=args.date)
+        prob_settled = settle_prob_predictions(db_path=args.db, date=args.date)
         cal = run_calibration(db_path=args.db, half_width=args.half_width)
         bt = run_daily_backtest(db_path=args.db, target_date=args.date, save_log=True)
         out_html = generate_html_report(db_path=args.db, output_path=args.report, half_width=args.half_width)
@@ -228,7 +229,7 @@ def main() -> None:
             db_path=args.db, output_path=args.png, date=args.date, half_width=args.half_width
         )
         print(
-            f"[赛后结算完成] {args.date} (CST) 已结算 {n} 场（概率模型评分 {len(prob_rows)} 场）"
+            f"[赛后结算完成] {args.date} (CST) 已结算 {n} 场（概率模型评分 {len(prob_rows)} 场 / 锚定区间结算 {prob_settled} 场）"
             f" -> 看板: {out_html}, 图片: {out_png}"
         )
         _publish_github_if_live(

@@ -55,12 +55,23 @@ def _empirical_quantile(sorted_vals: list[float], q: float) -> float:
     return sorted_vals[lo] * (1 - frac) + sorted_vals[hi] * frac
 
 
+MIN_HALF_WIDTH = 16.0
+MAX_HALF_WIDTH = 30.0
+MIN_B2B_SAMPLES = 2
+MAX_HW_STEP = 2.0
+MAX_BIAS_STEP = 3.0
+
+
+def _clamp_step(new_val: float, prev_val: float, max_step: float) -> float:
+    return max(prev_val - max_step, min(prev_val + max_step, new_val))
+
+
 def _calibrate_regime(
     residuals: list[float],
     bias_shrink_k: float,
-    hw_shrink_k: float = 5.0,
+    hw_shrink_k: float = 6.0,
 ) -> tuple[float, float]:
-    """Fit shrunk bias and 70%-target half-width for a regime."""
+    """Fit shrunk bias and 70%-target half-width for a regime with anti-overfitting floor."""
     n = len(residuals)
     if n == 0:
         return 0.0, DEFAULT_HALF_WIDTH
@@ -77,7 +88,7 @@ def _calibrate_regime(
     shrunk_hw = (n / (n + hw_shrink_k)) * blended_hw + (
         hw_shrink_k / (n + hw_shrink_k)
     ) * DEFAULT_HALF_WIDTH
-    clamped_hw = max(10.0, min(32.0, shrunk_hw))
+    clamped_hw = max(MIN_HALF_WIDTH, min(MAX_HALF_WIDTH, shrunk_hw))
     # Round to nearest 0.5 for clean NBA half-point intervals
     final_hw = round(clamped_hw * 2) / 2
     return bias, final_hw
@@ -86,8 +97,9 @@ def _calibrate_regime(
 def fit_adaptive_params(
     settled_games: list[dict[str, Any]],
     version: str,
+    prev_params: AdaptiveModelParams | None = None,
 ) -> AdaptiveModelParams:
-    """Learn shrunk bias and 70%-coverage half-width from pre-game observable regimes."""
+    """Learn shrunk bias and 70%-coverage half-width with anti-overfitting guards."""
     valid = [
         g
         for g in settled_games
@@ -107,23 +119,31 @@ def fit_adaptive_params(
         if str(g.get("injury_flag", "NORMAL")) in EXTREME_INJURY_FLAGS
     ]
 
-    normal_bias, normal_hw = _calibrate_regime(normal_res, bias_shrink_k=5.0, hw_shrink_k=5.0)
+    normal_bias, normal_hw = _calibrate_regime(normal_res, bias_shrink_k=5.0, hw_shrink_k=6.0)
     extreme_bias, extreme_hw = _calibrate_regime(
-        extreme_res, bias_shrink_k=3.0, hw_shrink_k=4.0
+        extreme_res, bias_shrink_k=3.0, hw_shrink_k=5.0
     )
 
-    # Incremental B2B fatigue adjustment on NORMAL games
+    # Incremental B2B fatigue adjustment on NORMAL games (require >= MIN_B2B_SAMPLES)
     b2b_res = [
         (float(g["actual_total"]) - float(g["consensus_total"])) - normal_bias
         for g in valid
         if str(g.get("injury_flag", "NORMAL")) not in EXTREME_INJURY_FLAGS
         and int(g.get("is_b2b", 0)) == 1
     ]
-    b2b_bias = (
-        round((len(b2b_res) / (len(b2b_res) + 4.0)) * statistics.fmean(b2b_res), 2)
-        if b2b_res
-        else 0.0
-    )
+    if len(b2b_res) >= MIN_B2B_SAMPLES:
+        raw_b2b = (len(b2b_res) / (len(b2b_res) + 8.0)) * statistics.fmean(b2b_res)
+        b2b_bias = round(max(-6.0, min(6.0, raw_b2b)), 2)
+    else:
+        b2b_bias = 0.0
+
+    # Smooth transitions when updating from a previously fitted version
+    if prev_params is not None and prev_params.settled_count > 0:
+        normal_hw = round(_clamp_step(normal_hw, prev_params.normal_half_width, MAX_HW_STEP) * 2) / 2
+        extreme_hw = round(_clamp_step(extreme_hw, prev_params.extreme_half_width, MAX_HW_STEP) * 2) / 2
+        normal_bias = round(_clamp_step(normal_bias, prev_params.normal_bias, MAX_BIAS_STEP), 2)
+        extreme_bias = round(_clamp_step(extreme_bias, prev_params.extreme_bias, MAX_BIAS_STEP), 2)
+        b2b_bias = round(_clamp_step(b2b_bias, prev_params.b2b_bias, MAX_BIAS_STEP), 2)
 
     return AdaptiveModelParams(
         version=version,
@@ -219,10 +239,13 @@ def maybe_auto_recalibrate(
         ]
         n = len(settled)
         last_row = conn.execute(
-            "SELECT settled_count, id FROM model_versions ORDER BY id DESC LIMIT 1"
+            "SELECT settled_count, id, params_json FROM model_versions ORDER BY id DESC LIMIT 1"
         ).fetchone()
         last_count = int(last_row["settled_count"]) if last_row else 0
         last_id = int(last_row["id"]) if last_row else 0
+        prev_params = (
+            AdaptiveModelParams.from_json(last_row["params_json"]) if last_row else None
+        )
 
         current_milestone = n // RECALIBRATE_INTERVAL
         last_milestone = last_count // RECALIBRATE_INTERVAL
@@ -236,7 +259,7 @@ def maybe_auto_recalibrate(
 
         version_num = last_id + 1
         version = f"v{version_num}-{n}g"
-        params = fit_adaptive_params(settled, version=version)
+        params = fit_adaptive_params(settled, version=version, prev_params=prev_params)
 
         # Evaluate baseline vs adaptive on settled sample
         base_hits = 0
@@ -306,7 +329,7 @@ def maybe_auto_recalibrate(
 
 
 def auto_improve_on_settle(db_path: Path = DB_PATH) -> tuple[bool, dict[str, Any]]:
-    """Run daily post-settlement model improvement: 15-game milestone or daily MAE/hit improvement."""
+    """Run daily post-settlement model improvement with chronological hold-out guard."""
     triggered, info = maybe_auto_recalibrate(db_path, force=False)
     if triggered:
         return True, info
@@ -332,12 +355,14 @@ def auto_improve_on_settle(db_path: Path = DB_PATH) -> tuple[bool, dict[str, Any
             else AdaptiveModelParams()
         )
         cand_id = (int(last_row["id"]) if last_row else 0) + 1
-        cand_params = fit_adaptive_params(settled, version=f"v{cand_id}-daily-{n}g")
+        cand_params = fit_adaptive_params(
+            settled, version=f"v{cand_id}-daily-{n}g", prev_params=cur_params
+        )
 
-        def _eval(p: AdaptiveModelParams) -> tuple[float, float]:
+        def _eval(p: AdaptiveModelParams, subset: list[dict[str, Any]]) -> tuple[float, float]:
             hits = 0
             errs: list[float] = []
-            for g in settled:
+            for g in subset:
                 cons = float(g["consensus_total"])
                 act = float(g["actual_total"])
                 pred = predict_game(
@@ -348,14 +373,36 @@ def auto_improve_on_settle(db_path: Path = DB_PATH) -> tuple[bool, dict[str, Any
                 )
                 hits += int(pred["pred_low"] <= act <= pred["pred_high"])
                 errs.append(abs(act - pred["pred_center"]))
-            return hits / n, statistics.fmean(errs)
+            return hits / len(subset), statistics.fmean(errs)
 
-        cur_hr, cur_mae = _eval(cur_params)
-        cand_hr, cand_mae = _eval(cand_params)
+        cur_hr, cur_mae = _eval(cur_params, settled)
+        cand_hr, cand_mae = _eval(cand_params, settled)
 
         improved = (cand_mae + 1e-6 < cur_mae) or (cand_hr >= 0.70 and cur_hr < 0.70)
         if not improved:
             return False, {"triggered": False, "settled_count": n, "reason": "no_improvement"}
+
+        # Hold-out validation guard when enough history exists (>= 20 games)
+        if n >= 20 and last_row is not None:
+            split_idx = int(n * 0.75)
+            train_slice = settled[:split_idx]
+            val_slice = settled[split_idx:]
+            if val_slice:
+                ho_cand = fit_adaptive_params(
+                    train_slice, version="holdout-cand", prev_params=cur_params
+                )
+                cur_val_hr, cur_val_mae = _eval(cur_params, val_slice)
+                cand_val_hr, cand_val_mae = _eval(ho_cand, val_slice)
+                if cand_val_mae > cur_val_mae + 0.25 or cand_val_hr < min(cur_val_hr, 0.70):
+                    return False, {
+                        "triggered": False,
+                        "settled_count": n,
+                        "reason": "holdout_guard_rejected",
+                        "cur_val_mae": round(cur_val_mae, 2),
+                        "cand_val_mae": round(cand_val_mae, 2),
+                        "cur_val_hr": round(cur_val_hr, 3),
+                        "cand_val_hr": round(cand_val_hr, 3),
+                    }
     finally:
         conn.close()
 

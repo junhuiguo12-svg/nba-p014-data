@@ -371,6 +371,90 @@ def upsert_game(conn: sqlite3.Connection, record: dict[str, Any]) -> None:
     conn.commit()
 
 
+def _parse_winner_from_final_score(final_score: str) -> str | None:
+    """Extract winning team abbreviation from formats like 'OKC 119-102 HOU'."""
+    import re
+
+    m = re.match(r"^\s*([A-Z]{2,4})\s+(\d+)\s*[-–]\s*(\d+)\s+([A-Z]{2,4})\s*$", str(final_score or "").strip().upper())
+    if not m:
+        return None
+    t1, s1, s2, t2 = m.group(1), int(m.group(2)), int(m.group(3)), m.group(4)
+    if s1 > s2:
+        return t1
+    if s2 > s1:
+        return t2
+    return None
+
+
+def _resolve_shadow_results(
+    existing_shadow_total: str,
+    existing_shadow_ml: str,
+    final_score: str,
+    actual_total: int,
+    consensus_total: float | None,
+) -> tuple[str, str]:
+    """Auto-settle PENDING shadow_total (OVER/UNDER) and shadow_ml (<TEAM>) picks."""
+    resolved_total = str(existing_shadow_total or "").strip()
+    if resolved_total and consensus_total is not None:
+        upper_t = resolved_total.upper()
+        if upper_t in ("OVER", "OVER:PENDING"):
+            if actual_total > consensus_total:
+                resolved_total = "OVER:WIN"
+            elif actual_total < consensus_total:
+                resolved_total = "OVER:LOSS"
+            else:
+                resolved_total = "OVER:PUSH"
+        elif upper_t in ("UNDER", "UNDER:PENDING"):
+            if actual_total < consensus_total:
+                resolved_total = "UNDER:WIN"
+            elif actual_total > consensus_total:
+                resolved_total = "UNDER:LOSS"
+            else:
+                resolved_total = "UNDER:PUSH"
+
+    resolved_ml = str(existing_shadow_ml or "").strip()
+    if resolved_ml:
+        upper_ml = resolved_ml.upper()
+        if upper_ml.endswith(":PENDING") or (":" not in upper_ml and upper_ml.isalpha()):
+            pick_team = upper_ml.split(":", 1)[0].strip()
+            winner = _parse_winner_from_final_score(final_score)
+            if pick_team and winner:
+                resolved_ml = f"{pick_team}:WIN" if pick_team == winner else f"{pick_team}:LOSS"
+
+    return resolved_total, resolved_ml
+
+
+def backfill_pending_shadows(conn: sqlite3.Connection) -> int:
+    """Resolve any already-settled games whose shadow_total or shadow_ml is still PENDING."""
+    rows = conn.execute(
+        """
+        SELECT id, final_score, actual_total, consensus_total, shadow_total, shadow_ml
+        FROM games
+        WHERE actual_total IS NOT NULL
+          AND (upper(shadow_total) LIKE '%PENDING%' OR upper(shadow_ml) LIKE '%PENDING%')
+        """
+    ).fetchall()
+    updated = 0
+    for row in rows:
+        cons = float(row["consensus_total"]) if row["consensus_total"] is not None else None
+        new_st, new_ml = _resolve_shadow_results(
+            row["shadow_total"] or "",
+            row["shadow_ml"] or "",
+            row["final_score"] or "",
+            int(row["actual_total"]),
+            cons,
+        )
+        if new_st != (row["shadow_total"] or "") or new_ml != (row["shadow_ml"] or ""):
+            conn.execute(
+                "UPDATE games SET shadow_total = ?, shadow_ml = ? WHERE id = ?",
+                (new_st, new_ml, row["id"]),
+            )
+            updated += 1
+    if updated:
+        conn.commit()
+    return updated
+
+
 def settle_game(
     conn: sqlite3.Connection,
     date: str,
@@ -382,7 +466,7 @@ def settle_game(
     injury_flag: str | None = None,
     notes: str | None = None,
 ) -> dict[str, Any]:
-    """Settle an existing game with final score and compute baseline + adaptive residuals."""
+    """Settle an existing game with final score and compute baseline + adaptive + shadow results."""
     row = conn.execute(
         "SELECT * FROM games WHERE date = ? AND matchup = ?", (date, matchup)
     ).fetchone()
@@ -397,6 +481,7 @@ def settle_game(
         residual: float | None = round(int(actual_total) - consensus, 2)
         is_hit: int | None = int(range_low <= int(actual_total) <= range_high)
     else:
+        consensus = None
         residual = None
         is_hit = None
 
@@ -410,6 +495,16 @@ def settle_game(
     else:
         pred_residual = None
         pred_is_hit = None
+
+    auto_st, auto_ml = _resolve_shadow_results(
+        row["shadow_total"] or "",
+        row["shadow_ml"] or "",
+        final_score,
+        int(actual_total),
+        consensus,
+    )
+    final_shadow_total = shadow_total if shadow_total else auto_st
+    final_shadow_ml = shadow_ml if shadow_ml else auto_ml
 
     new_injury = injury_flag if injury_flag is not None else row["injury_flag"]
     new_notes = notes if notes is not None else row["notes"]
@@ -436,8 +531,8 @@ def settle_game(
             is_hit,
             pred_residual,
             pred_is_hit,
-            shadow_total,
-            shadow_ml,
+            final_shadow_total,
+            final_shadow_ml,
             new_injury,
             new_notes,
             date,

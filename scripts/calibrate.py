@@ -201,6 +201,61 @@ def compute_adaptive_metrics(games: Iterable[dict[str, Any]]) -> CohortMetrics:
     )
 
 
+def compute_pace10_metrics(
+    db_path: Path = DB_PATH,
+    date: str | None = None,
+) -> CohortMetrics:
+    """Compute calibration metrics for settled Pace10 anchored intervals in prob_predictions."""
+    from scripts.prob_pipeline import fetch_prob_predictions
+
+    label = "Pace10 锚定区间 (手机看板)"
+    rows = [
+        r
+        for r in fetch_prob_predictions(db_path=db_path, date=date)
+        if r.get("actual_total") is not None and r.get("formula_center") is not None
+    ]
+    n = len(rows)
+    if n == 0:
+        return CohortMetrics(
+            label=label,
+            count=0,
+            hits=0,
+            hit_rate=0.0,
+            mean_residual=0.0,
+            stdev_sample=0.0,
+            rmse=0.0,
+            mae=0.0,
+            theoretical_70_half_width=0.0,
+        )
+
+    residuals = [float(r["actual_total"]) - float(r["formula_center"]) for r in rows]
+    hits = sum(
+        1
+        for r in rows
+        if r.get("formula_is_hit") == 1
+        or (
+            r.get("exp70_low") is not None
+            and r.get("exp70_high") is not None
+            and float(r["exp70_low"]) <= float(r["actual_total"]) <= float(r["exp70_high"])
+        )
+    )
+    mean_res = statistics.fmean(residuals)
+    stdev_res = statistics.stdev(residuals) if n >= 2 else 0.0
+    rmse = math.sqrt(statistics.fmean(x * x for x in residuals))
+    mae = statistics.fmean(abs(x) for x in residuals)
+    return CohortMetrics(
+        label=label,
+        count=n,
+        hits=hits,
+        hit_rate=hits / n,
+        mean_residual=mean_res,
+        stdev_sample=stdev_res,
+        rmse=rmse,
+        mae=mae,
+        theoretical_70_half_width=Z_70_PERCENT * stdev_res,
+    )
+
+
 def run_calibration(
     db_path: Path = DB_PATH,
     date: str | None = None,
@@ -226,6 +281,7 @@ def run_calibration(
         clean_games, "剔除极端缺核 (Clean)", half_width=half_width
     )
     adaptive_metrics = compute_adaptive_metrics(games)
+    pace10_metrics = compute_pace10_metrics(db_path=db_path, date=date)
     width_comparison = compare_half_widths(games, compare_widths)
     shadow = compute_shadow_summary(games)
     model_status = get_model_status(db_path)
@@ -239,6 +295,7 @@ def run_calibration(
         "full": asdict(full_metrics),
         "clean": asdict(clean_metrics),
         "adaptive": asdict(adaptive_metrics),
+        "pace10_anchored": asdict(pace10_metrics),
         "model_status": model_status,
         "width_comparison": width_comparison,
         "shadow": asdict(shadow),
@@ -258,8 +315,10 @@ def format_calibration_text(result: dict[str, Any]) -> str:
         "",
     ]
 
-    for key in ("full", "clean", "adaptive"):
-        m = result[key]
+    for key in ("full", "clean", "adaptive", "pace10_anchored"):
+        m = result.get(key)
+        if not m:
+            continue
         lines.extend(
             [
                 f"[{m['label']}]",
