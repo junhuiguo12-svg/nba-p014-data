@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NCAA Men's Basketball 大小分追踪看板</title>
+  <title>NCAA 男子篮球大小球追踪看板（Kalshi O/U）</title>
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     .chip-btn.active {
@@ -12,7 +12,7 @@
       border-color: var(--primary);
       font-weight: 600;
     }
-    select:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+    select:focus, input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
   </style>
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-3 sm:p-6">
@@ -21,7 +21,7 @@
     <header class="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[var(--border)]">
       <div>
         <div class="flex flex-wrap items-center gap-2">
-          <h1 class="text-lg sm:text-2xl font-bold tracking-tight">NCAA 男子篮球大小分追踪看板</h1>
+          <h1 class="text-lg sm:text-2xl font-bold tracking-tight">NCAA 男子篮球大小球追踪看板（Kalshi O/U）</h1>
           <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">纯统计学习模式</span>
         </div>
         <p id="meta-line" class="text-xs text-[var(--muted-foreground)] mt-1 tabular-nums"></p>
@@ -47,17 +47,17 @@
       </div>
       <select id="game-select" class="w-full px-3 py-2.5 text-sm rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] font-medium"></select>
       <p class="text-[11px] text-[var(--muted-foreground)]">
-        注：排名取自 ESPN 当前 <code>curatedRank</code>（1–25 归入 <strong>AP Top 25</strong>，其余归入 <strong>NCAA Division 1</strong>）。无 Torvik 评分或非 D1 对手场次也会诚实列出并标注。
+        提醒：1 月初联盟内比赛增多，Torvik 评分仍带 11–12 月快节奏非联盟权重，纯统计 <code>stat_center</code> 可能偏高 <strong>+3~+4 分</strong>；请同步参考保守的 <strong>80/20 锚定概率</strong>。
       </p>
     </div>
 
-    <!-- Selected Game Detail Card -->
+    <!-- Selected Game Detail Card (with interactive Kalshi O/U Strike Selector) -->
     <div id="detail-card" class="p-4 sm:p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4"></div>
 
-    <!-- Full Slate Table -->
+    <!-- Full Slate O/U Table -->
     <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
       <div class="flex items-center justify-between">
-        <h2 class="text-sm font-semibold">当日赛程列表</h2>
+        <h2 class="text-sm font-semibold">当日大小球概率一览（Kalshi 主盘口）</h2>
         <span id="table-count" class="text-xs text-[var(--muted-foreground)] tabular-nums"></span>
       </div>
       <div class="overflow-x-auto">
@@ -67,11 +67,12 @@
               <th class="py-2 pr-3">开球</th>
               <th class="py-2 pr-3">组别</th>
               <th class="py-2 pr-3">对阵</th>
-              <th class="py-2 pr-3">DK 盘口</th>
-              <th class="py-2 pr-3">Torvik</th>
+              <th class="py-2 pr-3">Kalshi 主线</th>
+              <th class="py-2 pr-3">市场 P(大)</th>
+              <th class="py-2 pr-3">Torvik 均值</th>
               <th class="py-2 pr-3">差值</th>
-              <th class="py-2 pr-3">80/20 锚定 70% 区间</th>
-              <th class="py-2 pr-3">节奏</th>
+              <th class="py-2 pr-3">倾向 / 纯统计概率</th>
+              <th class="py-2 pr-3">Edge</th>
               <th class="py-2">稳定度</th>
             </tr>
           </thead>
@@ -83,11 +84,36 @@
 
   <script>
     const RAW_URL = "https://raw.githubusercontent.com/junhuiguo12-svg/nba-p014-data/main/ncaam_totals_latest.json";
-    const FALLBACK_DATA = {"stats_only_mode": true, "date_cst": "2027-01-01", "generated_at_cst": "2027-01-01 11:44 CST", "rating_date_max": "2026-12-31 00:00:00", "oof_validation": {"total_games_train": 13648, "oof_games_stat": 11370, "stat_mae": 13.559, "stat_rmse": 17.116, "stat_q70_hw": 17.42, "market_sample_2027": 2068, "close_mae": 13.057, "close_rmse": 16.601, "close_q70_hw": 16.5, "blend_80_20_mae": 13.069, "blend_80_20_rmse": 16.613, "blend_80_20_q70_hw": 16.98, "tempo_tiers_2027": {"slow (<66.5)": {"n": 211, "mae_close": 12.85, "q70_close": 16.5}, "mid (66.5-70.5)": {"n": 1368, "mae_close": 13.09, "q70_close": 17.5}, "fast (>70.5)": {"n": 489, "mae_close": 13.06, "q70_close": 16.5}}}, "slate_total_espn": 13, "slate_matched_torvik": 12, "ap_top25_count": 1, "d1_other_count": 12, "predictions": [{"matchup": "CAN @ MRST", "display_matchup": "CAN @ MRST", "away_team": "Canisius", "home_team": "Marist", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2099.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2368.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 130.5, "spread_details": "MRST -13.5", "odds_provider": "DraftKings", "exp_tempo": 67.6, "stat_center": 139.6, "diff_vs_mkt": 9.1, "anchored_center": 132.3, "half_width_70": 17.0, "exp70_low": 115.3, "exp70_high": 149.3, "tier": "MEDIUM"}, {"matchup": "GWEB @ WIN", "display_matchup": "GWEB @ WIN", "away_team": "Gardner Webb", "home_team": "Winthrop", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2241.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2737.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 154.5, "spread_details": "WIN -5.5", "odds_provider": "DraftKings", "exp_tempo": 70.1, "stat_center": 159.3, "diff_vs_mkt": 4.8, "anchored_center": 155.5, "half_width_70": 17.0, "exp70_low": 138.5, "exp70_high": 172.5, "tier": "MEDIUM"}, {"matchup": "MRMK @ MAN", "display_matchup": "MRMK @ MAN", "away_team": "Merrimack", "home_team": "Manhattan", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2771.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2363.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 133.5, "spread_details": "MRMK -4.5", "odds_provider": "DraftKings", "exp_tempo": 65.4, "stat_center": 137.8, "diff_vs_mkt": 4.3, "anchored_center": 134.4, "half_width_70": 17.0, "exp70_low": 117.4, "exp70_high": 151.4, "tier": "HIGH"}, {"matchup": "NIA @ SHU", "display_matchup": "NIA @ SHU", "away_team": "Niagara", "home_team": "Sacred Heart", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/315.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2529.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 155.5, "spread_details": "SHU -5.5", "odds_provider": "DraftKings", "exp_tempo": 69.7, "stat_center": 158.4, "diff_vs_mkt": 2.9, "anchored_center": 156.1, "half_width_70": 17.0, "exp70_low": 139.1, "exp70_high": 173.1, "tier": "MEDIUM"}, {"matchup": "SPU @ QUIN", "display_matchup": "SPU @ QUIN", "away_team": "Saint Peter's", "home_team": "Quinnipiac", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2612.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2514.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 130.5, "spread_details": "QUIN -3.5", "odds_provider": "DraftKings", "exp_tempo": 65.8, "stat_center": 134.3, "diff_vs_mkt": 3.8, "anchored_center": 131.3, "half_width_70": 17.0, "exp70_low": 114.3, "exp70_high": 148.3, "tier": "HIGH"}, {"matchup": "UNCA @ UPST", "display_matchup": "UNCA @ UPST", "away_team": "UNC Asheville", "home_team": "USC Upstate", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2427.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2908.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 143.5, "spread_details": "UNCA -1.5", "odds_provider": "DraftKings", "exp_tempo": 68.3, "stat_center": 144.0, "diff_vs_mkt": 0.5, "anchored_center": 143.6, "half_width_70": 17.0, "exp70_low": 126.6, "exp70_high": 160.6, "tier": "HIGH"}, {"matchup": "IONA @ SIE", "display_matchup": "IONA @ SIE", "away_team": "Iona", "home_team": "Siena", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/314.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2561.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 14:00 CST", "market_total": 165.5, "spread_details": "SIE -7.5", "odds_provider": "DraftKings", "exp_tempo": 71.9, "stat_center": 161.1, "diff_vs_mkt": -4.4, "anchored_center": 164.6, "half_width_70": 17.0, "exp70_low": 147.6, "exp70_high": 181.6, "tier": "LOW"}, {"matchup": "DRKE @ MUR", "display_matchup": "DRKE @ MUR", "away_team": "Drake", "home_team": "Murray St.", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2181.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/93.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 15:00 CST", "market_total": 155.5, "spread_details": "MUR -15.5", "odds_provider": "DraftKings", "exp_tempo": 70.0, "stat_center": 156.2, "diff_vs_mkt": 0.7, "anchored_center": 155.6, "half_width_70": 17.0, "exp70_low": 138.6, "exp70_high": 172.6, "tier": "LOW"}, {"matchup": "PRES @ RAD", "display_matchup": "PRES @ RAD", "away_team": "Presbyterian", "home_team": "Radford", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2506.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2515.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 15:00 CST", "market_total": 139.5, "spread_details": "RAD -1.5", "odds_provider": "DraftKings", "exp_tempo": 67.8, "stat_center": 145.7, "diff_vs_mkt": 6.2, "anchored_center": 140.7, "half_width_70": 17.0, "exp70_low": 123.7, "exp70_high": 157.7, "tier": "HIGH"}, {"matchup": "CHSO @ LONG", "display_matchup": "CHSO @ LONG", "away_team": "Charleston Southern", "home_team": "Longwood", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2127.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2344.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 16:00 CST", "market_total": 162.5, "spread_details": "LONG -4.5", "odds_provider": "DraftKings", "exp_tempo": 70.9, "stat_center": 159.7, "diff_vs_mkt": -2.8, "anchored_center": 161.9, "half_width_70": 17.0, "exp70_low": 144.9, "exp70_high": 178.9, "tier": "LOW"}, {"matchup": "UIC @ BEL", "display_matchup": "UIC @ BEL", "away_team": "Illinois Chicago", "home_team": "Belmont", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/82.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2057.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 16:00 CST", "market_total": 135.5, "spread_details": "UIC -1.5", "odds_provider": "DraftKings", "exp_tempo": 66.2, "stat_center": 139.3, "diff_vs_mkt": 3.8, "anchored_center": 136.3, "half_width_70": 17.0, "exp70_low": 119.3, "exp70_high": 153.3, "tier": "HIGH"}, {"matchup": "FAIR @ RID", "display_matchup": "FAIR @ RID", "away_team": "Fairfield", "home_team": "Rider", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2217.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2520.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 18:00 CST", "market_total": 138.5, "spread_details": "FAIR -9.5", "odds_provider": "DraftKings", "exp_tempo": 67.6, "stat_center": 143.2, "diff_vs_mkt": 4.7, "anchored_center": 139.4, "half_width_70": 17.0, "exp70_low": 122.4, "exp70_high": 156.4, "tier": "HIGH"}], "unmatched_games": [{"matchup": "WUUT @ USU", "display_matchup": "WUUT @ #17 USU", "away_name": "Westminster (UT) Griffins", "home_name": "Utah State Aggies", "away_logo": "", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/328.png", "away_rank": null, "home_rank": 17, "is_top25": true, "division_group": "AP_TOP_25", "tipoff_cst": "2027-01-01 15:00 CST", "market_total": null, "spread_details": "", "odds_provider": "", "note": "非 D1 对手或暂无 Torvik 评分 / 盘口"}]};
+    const FALLBACK_DATA = {"stats_only_mode": true, "date_cst": "2027-01-01", "generated_at_cst": "2027-01-01 11:51 CST", "rating_date_max": "2026-12-31 00:00:00", "model_params": {"dist": "Student-t", "df": 6.0, "sigma_stat": 17.12, "sigma_market": 16.6}, "oof_validation": {"total_games_train": 13648, "oof_games_stat": 11370, "stat_mae": 13.559, "stat_rmse": 17.116, "stat_q70_hw": 17.42, "market_sample_2027": 2068, "close_mae": 13.057, "close_rmse": 16.601, "close_q70_hw": 16.5, "blend_80_20_mae": 13.069, "blend_80_20_rmse": 16.613, "blend_80_20_q70_hw": 16.98, "tempo_tiers_2027": {"slow (<66.5)": {"n": 211, "mae_close": 12.85, "q70_close": 16.5}, "mid (66.5-70.5)": {"n": 1368, "mae_close": 13.09, "q70_close": 17.5}, "fast (>70.5)": {"n": 489, "mae_close": 13.06, "q70_close": 16.5}}}, "slate_total_espn": 13, "slate_matched_torvik": 12, "kalshi_matched_count": 12, "ap_top25_count": 1, "d1_other_count": 12, "predictions": [{"matchup": "CAN @ MRST", "display_matchup": "CAN @ MRST", "away_team": "Canisius", "home_team": "Marist", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2099.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2368.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 130.5, "ou_line": 131.5, "ou_source": "Kalshi", "kalshi_event": "CANMRST", "kalshi_main_line": 131.5, "kalshi_p_over": 0.495, "kalshi_p_under": 0.505, "kalshi_strikes": [{"strike": 108.5, "p_over": 0.92, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-109"}, {"strike": 109.5, "p_over": 0.92, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-110"}, {"strike": 110.5, "p_over": 0.915, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-111"}, {"strike": 112.5, "p_over": 0.89, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-113"}, {"strike": 117.5, "p_over": 0.82, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-118"}, {"strike": 121.5, "p_over": 0.745, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-122"}, {"strike": 125.5, "p_over": 0.655, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-126"}, {"strike": 128.5, "p_over": 0.565, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-129"}, {"strike": 131.5, "p_over": 0.495, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-132"}, {"strike": 133.5, "p_over": 0.46, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-134"}, {"strike": 135.5, "p_over": 0.385, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-136"}, {"strike": 138.5, "p_over": 0.315, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-139"}, {"strike": 141.5, "p_over": 0.26, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-142"}, {"strike": 145.5, "p_over": 0.18, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-146"}, {"strike": 149.5, "p_over": 0.13, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-150"}, {"strike": 154.5, "p_over": 0.075, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01CANMRST-155"}], "p_stat_over": 0.7083, "p_stat_under": 0.2917, "p_model_over": 0.5226, "p_model_under": 0.4774, "edge_over_stat": 0.2133, "edge_under_stat": -0.2133, "edge_over_8020": 0.0276, "ou_lean": "OVER", "ou_prob_stat": 0.7083, "ou_prob_8020": 0.5226, "ou_edge_stat": 0.2133, "sigma_stat": 17.12, "sigma_market": 16.6, "spread_details": "MRST -13.5", "odds_provider": "DraftKings", "exp_tempo": 67.6, "stat_center": 139.6, "diff_vs_mkt": 8.1, "anchored_center": 132.3, "half_width_70": 17.0, "exp70_low": 115.3, "exp70_high": 149.3, "tier": "MEDIUM"}, {"matchup": "GWEB @ WIN", "display_matchup": "GWEB @ WIN", "away_team": "Gardner Webb", "home_team": "Winthrop", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2241.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2737.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 154.5, "ou_line": 154.5, "ou_source": "Kalshi", "kalshi_event": "WEBBWIN", "kalshi_main_line": 154.5, "kalshi_p_over": 0.49, "kalshi_p_under": 0.51, "kalshi_strikes": [{"strike": 128.5, "p_over": 0.945, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-129"}, {"strike": 133.5, "p_over": 0.885, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-134"}, {"strike": 137.5, "p_over": 0.845, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-138"}, {"strike": 141.5, "p_over": 0.795, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-142"}, {"strike": 144.5, "p_over": 0.725, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-145"}, {"strike": 147.5, "p_over": 0.665, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-148"}, {"strike": 149.5, "p_over": 0.615, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-150"}, {"strike": 151.5, "p_over": 0.565, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-152"}, {"strike": 154.5, "p_over": 0.49, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-155"}, {"strike": 157.5, "p_over": 0.415, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-158"}, {"strike": 161.5, "p_over": 0.335, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-162"}, {"strike": 165.5, "p_over": 0.25, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-166"}, {"strike": 170.5, "p_over": 0.18, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-171"}, {"strike": 172.5, "p_over": 0.15, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-173"}, {"strike": 177.5, "p_over": 0.1, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-178"}, {"strike": 178.5, "p_over": 0.09, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01WEBBWIN-179"}], "p_stat_over": 0.6285, "p_stat_under": 0.3715, "p_model_over": 0.5282, "p_model_under": 0.4718, "edge_over_stat": 0.1385, "edge_under_stat": -0.1385, "edge_over_8020": 0.0382, "ou_lean": "OVER", "ou_prob_stat": 0.6285, "ou_prob_8020": 0.5282, "ou_edge_stat": 0.1385, "sigma_stat": 17.12, "sigma_market": 16.6, "spread_details": "WIN -5.5", "odds_provider": "DraftKings", "exp_tempo": 70.1, "stat_center": 159.3, "diff_vs_mkt": 4.8, "anchored_center": 155.5, "half_width_70": 17.0, "exp70_low": 138.5, "exp70_high": 172.5, "tier": "MEDIUM"}, {"matchup": "MRMK @ MAN", "display_matchup": "MRMK @ MAN", "away_team": "Merrimack", "home_team": "Manhattan", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2771.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2363.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 133.5, "ou_line": 133.5, "ou_source": "Kalshi", "kalshi_event": "MRMKMAN", "kalshi_main_line": 133.5, "kalshi_p_over": 0.485, "kalshi_p_under": 0.515, "kalshi_strikes": [{"strike": 112.5, "p_over": 0.895, "spread": 0.05, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-113"}, {"strike": 113.5, "p_over": 0.895, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-114"}, {"strike": 114.5, "p_over": 0.9, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-115"}, {"strike": 119.5, "p_over": 0.815, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-120"}, {"strike": 123.5, "p_over": 0.74, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-124"}, {"strike": 127.5, "p_over": 0.645, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-128"}, {"strike": 130.5, "p_over": 0.57, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-131"}, {"strike": 133.5, "p_over": 0.485, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-134"}, {"strike": 135.5, "p_over": 0.435, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-136"}, {"strike": 137.5, "p_over": 0.385, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-138"}, {"strike": 140.5, "p_over": 0.31, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-141"}, {"strike": 143.5, "p_over": 0.26, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-144"}, {"strike": 147.5, "p_over": 0.185, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-148"}, {"strike": 151.5, "p_over": 0.13, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-152"}, {"strike": 156.5, "p_over": 0.075, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01MRMKMAN-157"}], "p_stat_over": 0.6156, "p_stat_under": 0.3844, "p_model_over": 0.5254, "p_model_under": 0.4746, "edge_over_stat": 0.1306, "edge_under_stat": -0.1306, "edge_over_8020": 0.0404, "ou_lean": "OVER", "ou_prob_stat": 0.6156, "ou_prob_8020": 0.5254, "ou_edge_stat": 0.1306, "sigma_stat": 17.12, "sigma_market": 16.6, "spread_details": "MRMK -4.5", "odds_provider": "DraftKings", "exp_tempo": 65.4, "stat_center": 137.8, "diff_vs_mkt": 4.3, "anchored_center": 134.4, "half_width_70": 17.0, "exp70_low": 117.4, "exp70_high": 151.4, "tier": "HIGH"}, {"matchup": "NIA @ SHU", "display_matchup": "NIA @ SHU", "away_team": "Niagara", "home_team": "Sacred Heart", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/315.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2529.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 155.5, "ou_line": 155.5, "ou_source": "Kalshi", "kalshi_event": "NIAGSHU", "kalshi_main_line": 155.5, "kalshi_p_over": 0.495, "kalshi_p_under": 0.505, "kalshi_strikes": [{"strike": 132.5, "p_over": 0.92, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-133"}, {"strike": 137.5, "p_over": 0.86, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-138"}, {"strike": 141.5, "p_over": 0.8, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-142"}, {"strike": 145.5, "p_over": 0.72, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-146"}, {"strike": 148.5, "p_over": 0.65, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-149"}, {"strike": 151.5, "p_over": 0.59, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-152"}, {"strike": 153.5, "p_over": 0.535, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-154"}, {"strike": 155.5, "p_over": 0.495, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-156"}, {"strike": 158.5, "p_over": 0.42, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-159"}, {"strike": 161.5, "p_over": 0.35, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-162"}, {"strike": 165.5, "p_over": 0.275, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-166"}, {"strike": 169.5, "p_over": 0.205, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-170"}, {"strike": 174.5, "p_over": 0.135, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-175"}, {"strike": 175.5, "p_over": 0.125, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-176"}, {"strike": 176.5, "p_over": 0.11, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01NIAGSHU-177"}], "p_stat_over": 0.5787, "p_stat_under": 0.4213, "p_model_over": 0.5169, "p_model_under": 0.4831, "edge_over_stat": 0.0837, "edge_under_stat": -0.0837, "edge_over_8020": 0.0219, "ou_lean": "OVER", "ou_prob_stat": 0.5787, "ou_prob_8020": 0.5169, "ou_edge_stat": 0.0837, "sigma_stat": 17.12, "sigma_market": 16.6, "spread_details": "SHU -5.5", "odds_provider": "DraftKings", "exp_tempo": 69.7, "stat_center": 158.4, "diff_vs_mkt": 2.9, "anchored_center": 156.1, "half_width_70": 17.0, "exp70_low": 139.1, "exp70_high": 173.1, "tier": "MEDIUM"}, {"matchup": "SPU @ QUIN", "display_matchup": "SPU @ QUIN", "away_team": "Saint Peter's", "home_team": "Quinnipiac", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2612.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2514.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 130.5, "ou_line": 131.5, "ou_source": "Kalshi", "kalshi_event": "SPCQUIN", "kalshi_main_line": 131.5, "kalshi_p_over": 0.47, "kalshi_p_under": 0.53, "kalshi_strikes": [{"strike": 109.5, "p_over": 0.905, "spread": 0.05, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-110"}, {"strike": 110.5, "p_over": 0.905, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-111"}, {"strike": 112.5, "p_over": 0.875, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-113"}, {"strike": 117.5, "p_over": 0.81, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-118"}, {"strike": 121.5, "p_over": 0.725, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-122"}, {"strike": 125.5, "p_over": 0.64, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-126"}, {"strike": 128.5, "p_over": 0.585, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-129"}, {"strike": 131.5, "p_over": 0.47, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-132"}, {"strike": 133.5, "p_over": 0.425, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-134"}, {"strike": 135.5, "p_over": 0.375, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-136"}, {"strike": 138.5, "p_over": 0.325, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-139"}, {"strike": 141.5, "p_over": 0.265, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-142"}, {"strike": 145.5, "p_over": 0.17, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-146"}, {"strike": 149.5, "p_over": 0.12, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-150"}, {"strike": 154.5, "p_over": 0.07, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01SPCQUIN-155"}], "p_stat_over": 0.5761, "p_stat_under": 0.4239, "p_model_over": 0.4944, "p_model_under": 0.5056, "edge_over_stat": 0.1061, "edge_under_stat": -0.1061, "edge_over_8020": 0.0244, "ou_lean": "OVER", "ou_prob_stat": 0.5761, "ou_prob_8020": 0.4944, "ou_edge_stat": 0.1061, "sigma_stat": 17.12, "sigma_market": 16.6, "spread_details": "QUIN -3.5", "odds_provider": "DraftKings", "exp_tempo": 65.8, "stat_center": 134.3, "diff_vs_mkt": 2.8, "anchored_center": 131.3, "half_width_70": 17.0, "exp70_low": 114.3, "exp70_high": 148.3, "tier": "HIGH"}, {"matchup": "UNCA @ UPST", "display_matchup": "UNCA @ UPST", "away_team": "UNC Asheville", "home_team": "USC Upstate", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2427.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2908.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 143.5, "ou_line": 144.5, "ou_source": "Kalshi", "kalshi_event": "UNCASCUS", "kalshi_main_line": 144.5, "kalshi_p_over": 0.48, "kalshi_p_under": 0.52, "kalshi_strikes": [{"strike": 121.5, "p_over": 0.925, "spread": 0.05, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-122"}, {"strike": 122.5, "p_over": 0.91, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-123"}, {"strike": 123.5, "p_over": 0.905, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-124"}, {"strike": 124.5, "p_over": 0.875, "spread": 0.05, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-125"}, {"strike": 128.5, "p_over": 0.84, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-129"}, {"strike": 133.5, "p_over": 0.745, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-134"}, {"strike": 137.5, "p_over": 0.655, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-138"}, {"strike": 141.5, "p_over": 0.555, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-142"}, {"strike": 144.5, "p_over": 0.48, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-145"}, {"strike": 147.5, "p_over": 0.41, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-148"}, {"strike": 149.5, "p_over": 0.36, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-150"}, {"strike": 151.5, "p_over": 0.315, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-152"}, {"strike": 154.5, "p_over": 0.26, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-155"}, {"strike": 157.5, "p_over": 0.205, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-158"}, {"strike": 161.5, "p_over": 0.135, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-162"}, {"strike": 165.5, "p_over": 0.1, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-166"}, {"strike": 170.5, "p_over": 0.06, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01UNCASCUS-171"}], "p_stat_over": 0.4863, "p_stat_under": 0.5137, "p_model_over": 0.4746, "p_model_under": 0.5254, "edge_over_stat": 0.0063, "edge_under_stat": -0.0063, "edge_over_8020": -0.0054, "ou_lean": "PASS", "ou_prob_stat": 0.5137, "ou_prob_8020": 0.5254, "ou_edge_stat": 0.0063, "sigma_stat": 17.12, "sigma_market": 16.6, "spread_details": "UNCA -1.5", "odds_provider": "DraftKings", "exp_tempo": 68.3, "stat_center": 144.0, "diff_vs_mkt": -0.5, "anchored_center": 143.6, "half_width_70": 17.0, "exp70_low": 126.6, "exp70_high": 160.6, "tier": "HIGH"}, {"matchup": "IONA @ SIE", "display_matchup": "IONA @ SIE", "away_team": "Iona", "home_team": "Siena", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/314.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2561.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 14:00 CST", "market_total": 165.5, "ou_line": 164.5, "ou_source": "Kalshi", "kalshi_event": "IONASIE", "kalshi_main_line": 164.5, "kalshi_p_over": 0.52, "kalshi_p_under": 0.48, "kalshi_strikes": [{"strike": 141.5, "p_over": 0.92, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-142"}, {"strike": 146.5, "p_over": 0.875, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-147"}, {"strike": 150.5, "p_over": 0.815, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-151"}, {"strike": 154.5, "p_over": 0.745, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-155"}, {"strike": 157.5, "p_over": 0.68, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-158"}, {"strike": 160.5, "p_over": 0.615, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-161"}, {"strike": 162.5, "p_over": 0.575, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-163"}, {"strike": 164.5, "p_over": 0.52, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-165"}, {"strike": 167.5, "p_over": 0.435, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-168"}, {"strike": 170.5, "p_over": 0.385, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-171"}, {"strike": 174.5, "p_over": 0.295, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-175"}, {"strike": 178.5, "p_over": 0.215, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-179"}, {"strike": 183.5, "p_over": 0.145, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-184"}, {"strike": 184.5, "p_over": 0.135, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-185"}, {"strike": 186.5, "p_over": 0.12, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01IONASIE-187"}], "p_stat_over": 0.408, "p_stat_under": 0.592, "p_model_over": 0.5028, "p_model_under": 0.4972, "edge_over_stat": -0.112, "edge_under_stat": 0.112, "edge_over_8020": -0.0172, "ou_lean": "UNDER", "ou_prob_stat": 0.592, "ou_prob_8020": 0.4972, "ou_edge_stat": 0.112, "sigma_stat": 17.12, "sigma_market": 16.6, "spread_details": "SIE -7.5", "odds_provider": "DraftKings", "exp_tempo": 71.9, "stat_center": 161.1, "diff_vs_mkt": -3.4, "anchored_center": 164.6, "half_width_70": 17.0, "exp70_low": 147.6, "exp70_high": 181.6, "tier": "LOW"}, {"matchup": "DRKE @ MUR", "display_matchup": "DRKE @ MUR", "away_team": "Drake", "home_team": "Murray St.", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2181.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/93.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 15:00 CST", "market_total": 155.5, "ou_line": 156.5, "ou_source": "Kalshi", "kalshi_event": "DRKEMURR", "kalshi_main_line": 156.5, "kalshi_p_over": 0.48, "kalshi_p_under": 0.52, "kalshi_strikes": [{"strike": 130.5, "p_over": 0.95, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-131"}, {"strike": 135.5, "p_over": 0.905, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-136"}, {"strike": 139.5, "p_over": 0.84, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-140"}, {"strike": 143.5, "p_over": 0.77, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-144"}, {"strike": 146.5, "p_over": 0.715, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-147"}, {"strike": 149.5, "p_over": 0.65, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-150"}, {"strike": 151.5, "p_over": 0.605, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-152"}, {"strike": 153.5, "p_over": 0.555, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-154"}, {"strike": 156.5, "p_over": 0.48, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-157"}, {"strike": 159.5, "p_over": 0.405, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-160"}, {"strike": 163.5, "p_over": 0.31, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-164"}, {"strike": 167.5, "p_over": 0.23, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-168"}, {"strike": 172.5, "p_over": 0.155, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-173"}, {"strike": 173.5, "p_over": 0.14, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-174"}, {"strike": 174.5, "p_over": 0.125, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-175"}, {"strike": 176.5, "p_over": 0.11, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01DRKEMURR-177"}], "p_stat_over": 0.4918, "p_stat_under": 0.5082, "p_model_over": 0.4746, "p_model_under": 0.5254, "edge_over_stat": 0.0118, "edge_under_stat": -0.0118, "edge_over_8020": -0.0054, "ou_lean": "PASS", "ou_prob_stat": 0.5082, "ou_prob_8020": 0.5254, "ou_edge_stat": 0.0118, "sigma_stat": 17.12, "sigma_market": 16.6, "spread_details": "MUR -15.5", "odds_provider": "DraftKings", "exp_tempo": 70.0, "stat_center": 156.2, "diff_vs_mkt": -0.3, "anchored_center": 155.6, "half_width_70": 17.0, "exp70_low": 138.6, "exp70_high": 172.6, "tier": "LOW"}, {"matchup": "PRES @ RAD", "display_matchup": "PRES @ RAD", "away_team": "Presbyterian", "home_team": "Radford", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2506.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2515.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 15:00 CST", "market_total": 139.5, "ou_line": 141.5, "ou_source": "Kalshi", "kalshi_event": "PRERAD", "kalshi_main_line": 141.5, "kalshi_p_over": 0.465, "kalshi_p_under": 0.535, "kalshi_strikes": [{"strike": 117.5, "p_over": 0.91, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-118"}, {"strike": 118.5, "p_over": 0.905, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-119"}, {"strike": 123.5, "p_over": 0.85, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-124"}, {"strike": 127.5, "p_over": 0.79, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-128"}, {"strike": 128.5, "p_over": 0.765, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-129"}, {"strike": 133.5, "p_over": 0.655, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-134"}, {"strike": 137.5, "p_over": 0.565, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-138"}, {"strike": 141.5, "p_over": 0.465, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-142"}, {"strike": 144.5, "p_over": 0.395, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-145"}, {"strike": 147.5, "p_over": 0.33, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-148"}, {"strike": 149.5, "p_over": 0.285, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-150"}, {"strike": 151.5, "p_over": 0.245, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-152"}, {"strike": 154.5, "p_over": 0.195, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-155"}, {"strike": 157.5, "p_over": 0.155, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-158"}, {"strike": 161.5, "p_over": 0.105, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-162"}, {"strike": 165.5, "p_over": 0.075, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-166"}, {"strike": 170.5, "p_over": 0.05, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01PRERAD-171"}], "p_stat_over": 0.613, "p_stat_under": 0.387, "p_model_over": 0.4774, "p_model_under": 0.5226, "edge_over_stat": 0.148, "edge_under_stat": -0.148, "edge_over_8020": 0.0124, "ou_lean": "OVER", "ou_prob_stat": 0.613, "ou_prob_8020": 0.4774, "ou_edge_stat": 0.148, "sigma_stat": 17.12, "sigma_market": 16.6, "spread_details": "RAD -1.5", "odds_provider": "DraftKings", "exp_tempo": 67.8, "stat_center": 145.7, "diff_vs_mkt": 4.2, "anchored_center": 140.7, "half_width_70": 17.0, "exp70_low": 123.7, "exp70_high": 157.7, "tier": "HIGH"}, {"matchup": "CHSO @ LONG", "display_matchup": "CHSO @ LONG", "away_team": "Charleston Southern", "home_team": "Longwood", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2127.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2344.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 16:00 CST", "market_total": 162.5, "ou_line": 161.5, "ou_source": "Kalshi", "kalshi_event": "CHSOLONG", "kalshi_main_line": 161.5, "kalshi_p_over": 0.53, "kalshi_p_under": 0.47, "kalshi_strikes": [{"strike": 128.5, "p_over": 0.97, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-129"}, {"strike": 133.5, "p_over": 0.965, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-134"}, {"strike": 137.5, "p_over": 0.935, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-138"}, {"strike": 141.5, "p_over": 0.9, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-142"}, {"strike": 144.5, "p_over": 0.865, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-145"}, {"strike": 147.5, "p_over": 0.81, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-148"}, {"strike": 149.5, "p_over": 0.78, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-150"}, {"strike": 151.5, "p_over": 0.74, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-152"}, {"strike": 154.5, "p_over": 0.67, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-155"}, {"strike": 157.5, "p_over": 0.62, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-158"}, {"strike": 161.5, "p_over": 0.53, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-162"}, {"strike": 165.5, "p_over": 0.43, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-166"}, {"strike": 170.5, "p_over": 0.32, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-171"}, {"strike": 173.5, "p_over": 0.265, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-174"}, {"strike": 177.5, "p_over": 0.2, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-178"}, {"strike": 181.5, "p_over": 0.14, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-182"}, {"strike": 186.5, "p_over": 0.085, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01CHSOLONG-187"}], "p_stat_over": 0.4509, "p_stat_under": 0.5491, "p_model_over": 0.5113, "p_model_under": 0.4887, "edge_over_stat": -0.0791, "edge_under_stat": 0.0791, "edge_over_8020": -0.0187, "ou_lean": "PASS", "ou_prob_stat": 0.5491, "ou_prob_8020": 0.5113, "ou_edge_stat": 0.0791, "sigma_stat": 17.12, "sigma_market": 16.6, "spread_details": "LONG -4.5", "odds_provider": "DraftKings", "exp_tempo": 70.9, "stat_center": 159.7, "diff_vs_mkt": -1.8, "anchored_center": 161.9, "half_width_70": 17.0, "exp70_low": 144.9, "exp70_high": 178.9, "tier": "LOW"}, {"matchup": "UIC @ BEL", "display_matchup": "UIC @ BEL", "away_team": "Illinois Chicago", "home_team": "Belmont", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/82.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2057.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 16:00 CST", "market_total": 135.5, "ou_line": 134.5, "ou_source": "Kalshi", "kalshi_event": "UICBEL", "kalshi_main_line": 134.5, "kalshi_p_over": 0.515, "kalshi_p_under": 0.485, "kalshi_strikes": [{"strike": 114.5, "p_over": 0.895, "spread": 0.07, "ticker": "KXNCAAMBTOTAL-27JAN01UICBEL-115"}, {"strike": 115.5, "p_over": 0.88, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01UICBEL-116"}, {"strike": 120.5, "p_over": 0.825, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01UICBEL-121"}, {"strike": 124.5, "p_over": 0.755, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01UICBEL-125"}, {"strike": 128.5, "p_over": 0.66, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01UICBEL-129"}, {"strike": 131.5, "p_over": 0.585, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01UICBEL-132"}, {"strike": 134.5, "p_over": 0.515, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01UICBEL-135"}, {"strike": 136.5, "p_over": 0.455, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01UICBEL-137"}, {"strike": 138.5, "p_over": 0.41, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01UICBEL-139"}, {"strike": 141.5, "p_over": 0.345, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01UICBEL-142"}, {"strike": 144.5, "p_over": 0.28, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01UICBEL-145"}, {"strike": 148.5, "p_over": 0.195, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01UICBEL-149"}, {"strike": 152.5, "p_over": 0.14, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01UICBEL-153"}, {"strike": 157.5, "p_over": 0.085, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01UICBEL-158"}], "p_stat_over": 0.6285, "p_stat_under": 0.3715, "p_model_over": 0.5507, "p_model_under": 0.4493, "edge_over_stat": 0.1135, "edge_under_stat": -0.1135, "edge_over_8020": 0.0357, "ou_lean": "OVER", "ou_prob_stat": 0.6285, "ou_prob_8020": 0.5507, "ou_edge_stat": 0.1135, "sigma_stat": 17.12, "sigma_market": 16.6, "spread_details": "UIC -1.5", "odds_provider": "DraftKings", "exp_tempo": 66.2, "stat_center": 139.3, "diff_vs_mkt": 4.8, "anchored_center": 136.3, "half_width_70": 17.0, "exp70_low": 119.3, "exp70_high": 153.3, "tier": "HIGH"}, {"matchup": "FAIR @ RID", "display_matchup": "FAIR @ RID", "away_team": "Fairfield", "home_team": "Rider", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2217.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2520.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 18:00 CST", "market_total": 138.5, "ou_line": 137.5, "ou_source": "Kalshi", "kalshi_event": "FAIRRID", "kalshi_main_line": 137.5, "kalshi_p_over": 0.52, "kalshi_p_under": 0.48, "kalshi_strikes": [{"strike": 117.5, "p_over": 0.91, "spread": 0.06, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-118"}, {"strike": 118.5, "p_over": 0.895, "spread": 0.05, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-119"}, {"strike": 123.5, "p_over": 0.84, "spread": 0.04, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-124"}, {"strike": 127.5, "p_over": 0.765, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-128"}, {"strike": 131.5, "p_over": 0.665, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-132"}, {"strike": 134.5, "p_over": 0.595, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-135"}, {"strike": 137.5, "p_over": 0.52, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-138"}, {"strike": 139.5, "p_over": 0.465, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-140"}, {"strike": 141.5, "p_over": 0.42, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-142"}, {"strike": 144.5, "p_over": 0.345, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-145"}, {"strike": 147.5, "p_over": 0.285, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-148"}, {"strike": 151.5, "p_over": 0.215, "spread": 0.03, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-152"}, {"strike": 155.5, "p_over": 0.15, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-156"}, {"strike": 160.5, "p_over": 0.09, "spread": 0.02, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-161"}, {"strike": 161.5, "p_over": 0.085, "spread": 0.01, "ticker": "KXNCAAMBTOTAL-27JAN01FAIRRID-162"}], "p_stat_over": 0.6512, "p_stat_under": 0.3488, "p_model_over": 0.5534, "p_model_under": 0.4466, "edge_over_stat": 0.1312, "edge_under_stat": -0.1312, "edge_over_8020": 0.0334, "ou_lean": "OVER", "ou_prob_stat": 0.6512, "ou_prob_8020": 0.5534, "ou_edge_stat": 0.1312, "sigma_stat": 17.12, "sigma_market": 16.6, "spread_details": "FAIR -9.5", "odds_provider": "DraftKings", "exp_tempo": 67.6, "stat_center": 143.2, "diff_vs_mkt": 5.7, "anchored_center": 139.4, "half_width_70": 17.0, "exp70_low": 122.4, "exp70_high": 156.4, "tier": "HIGH"}], "unmatched_games": [{"matchup": "WUUT @ USU", "display_matchup": "WUUT @ #17 USU", "away_name": "Westminster (UT) Griffins", "home_name": "Utah State Aggies", "away_logo": "", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/328.png", "away_rank": null, "home_rank": 17, "is_top25": true, "division_group": "AP_TOP_25", "tipoff_cst": "2027-01-01 15:00 CST", "market_total": null, "kalshi_event": "WESTUSU", "kalshi_main_line": 165.5, "kalshi_p_over": 0.43, "kalshi_strikes": [{"strike": 128.5, "p_over": 0.95, "spread": 0.08, "ticker": "KXNCAAMBTOTAL-27JAN01WESTUSU-129"}, {"strike": 133.5, "p_over": 0.94, "spread": 0.08, "ticker": "KXNCAAMBTOTAL-27JAN01WESTUSU-134"}, {"strike": 137.5, "p_over": 0.915, "spread": 0.09, "ticker": "KXNCAAMBTOTAL-27JAN01WESTUSU-138"}, {"strike": 141.5, "p_over": 0.88, "spread": 0.06, "ticker": "KXNCAAMBTOTAL-27JAN01WESTUSU-142"}, {"strike": 144.5, "p_over": 0.85, "spread": 0.08, "ticker": "KXNCAAMBTOTAL-27JAN01WESTUSU-145"}, {"strike": 147.5, "p_over": 0.82, "spread": 0.1, "ticker": "KXNCAAMBTOTAL-27JAN01WESTUSU-148"}, {"strike": 149.5, "p_over": 0.78, "spread": 0.06, "ticker": "KXNCAAMBTOTAL-27JAN01WESTUSU-150"}, {"strike": 151.5, "p_over": 0.735, "spread": 0.07, "ticker": "KXNCAAMBTOTAL-27JAN01WESTUSU-152"}, {"strike": 154.5, "p_over": 0.685, "spread": 0.07, "ticker": "KXNCAAMBTOTAL-27JAN01WESTUSU-155"}, {"strike": 157.5, "p_over": 0.655, "spread": 0.07, "ticker": "KXNCAAMBTOTAL-27JAN01WESTUSU-158"}, {"strike": 161.5, "p_over": 0.6, "spread": 0.06, "ticker": "KXNCAAMBTOTAL-27JAN01WESTUSU-162"}, {"strike": 165.5, "p_over": 0.43, "spread": 0.08, "ticker": "KXNCAAMBTOTAL-27JAN01WESTUSU-166"}, {"strike": 170.5, "p_over": 0.37, "spread": 0.06, "ticker": "KXNCAAMBTOTAL-27JAN01WESTUSU-171"}], "spread_details": "", "odds_provider": "", "note": "非 D1 对手，暂无 Torvik 评分（已匹配 Kalshi 盘口）"}]};
 
     let stateData = FALLBACK_DATA;
     let groupFilter = "ALL";
     let selectedKey = "";
+    let selectedStrike = null;
+
+    // Student-t(df=6) CDF approximation via Simpson integration for exact interactive strike switching
+    function studentTLogPdf(x, df) {
+      return -((df + 1) / 2) * Math.log(1 + (x * x) / df);
+    }
+    function studentTCdf(x, df = 6.0) {
+      if (x === 0) return 0.5;
+      const neg = x < 0;
+      const ax = Math.min(Math.abs(x), 12);
+      const n = 120;
+      const h = ax / n;
+      // Known exact normalization constant for df=6: Gamma(3.5)/(sqrt(6*pi)*Gamma(3)) = 15/(16*sqrt(6))
+      const c = df === 6.0 ? (15 / (16 * Math.sqrt(6))) : 0.388;
+      let sum = Math.exp(studentTLogPdf(0, df)) + Math.exp(studentTLogPdf(ax, df));
+      for (let i = 1; i < n; i++) {
+        sum += (i % 2 === 0 ? 2 : 4) * Math.exp(studentTLogPdf(i * h, df));
+      }
+      const area = Math.min(0.5, c * (h / 3) * sum);
+      return neg ? 0.5 - area : 0.5 + area;
+    }
+    function pOverStudentT(mu, sd, strike, df = 6.0) {
+      const scale = sd * Math.sqrt((df - 2) / df);
+      return 1 - studentTCdf((strike - mu) / scale, df);
+    }
 
     function allGames() {
       const matched = (stateData.predictions || []).map(g => ({ ...g, matched: true, key: g.matchup + "|" + g.tipoff_cst }));
@@ -102,11 +128,17 @@
     }
 
     function tierBadge(tier) {
-      if (!tier) return `<span class="px-2 py-0.5 text-xs rounded-full border border-[var(--border)] text-[var(--muted-foreground)]">无盘口</span>`;
+      if (!tier) return `<span class="px-2 py-0.5 text-xs rounded-full border border-[var(--border)] text-[var(--muted-foreground)]">无评分</span>`;
       const cls = tier === "HIGH"
         ? "border-[var(--success)] text-[var(--success)]"
         : (tier === "LOW" ? "border-[var(--error)] text-[var(--error)]" : "border-[var(--warning)] text-[var(--warning)]");
       return `<span class="px-2 py-0.5 text-xs font-semibold rounded-full border ${cls}">${tier}</span>`;
+    }
+
+    function leanBadge(lean) {
+      if (lean === "OVER") return `<span class="px-2 py-0.5 text-xs font-semibold rounded-full border border-[var(--success)] text-[var(--success)]">偏大 OVER</span>`;
+      if (lean === "UNDER") return `<span class="px-2 py-0.5 text-xs font-semibold rounded-full border border-[var(--warning)] text-[var(--warning)]">偏小 UNDER</span>`;
+      return `<span class="px-2 py-0.5 text-xs rounded-full border border-[var(--border)] text-[var(--muted-foreground)]">观望 PASS</span>`;
     }
 
     function groupBadge(grp) {
@@ -117,16 +149,21 @@
 
     function renderMetaAndKpis() {
       const oof = stateData.oof_validation || {};
+      const mp = stateData.model_params || {};
+      const preds = stateData.predictions || [];
+      const nOver = preds.filter(p => p.ou_lean === "OVER").length;
+      const nUnder = preds.filter(p => p.ou_lean === "UNDER").length;
+      const nPass = preds.filter(p => p.ou_lean === "PASS").length;
+
       document.getElementById("meta-line").textContent =
-        `赛程日期：${stateData.date_cst} CST · Torvik 评分截止：${String(stateData.rating_date_max || "").slice(0, 10)} · 更新：${stateData.generated_at_cst}`;
+        `日期：${stateData.date_cst} CST · Student-t(df=${mp.df || 6}, SD=${mp.sigma_stat || 17.1}) · Torvik 截止：${String(stateData.rating_date_max || "").slice(0, 10)} · 更新：${stateData.generated_at_cst}`;
 
       const apCount = allGames().filter(g => g.division_group === "AP_TOP_25").length;
-      const d1Count = allGames().filter(g => g.division_group === "NCAA_D1").length;
       const cards = [
+        ["Kalshi O/U 已匹配", `${stateData.kalshi_matched_count || 0} / ${preds.length} D1`, "实时 KXNCAAMBTOTAL 盘口"],
+        ["方向分布（主线）", `大 ${nOver} | 小 ${nUnder}`, `观望 ${nPass} (|diff| < 2.0)`],
         ["AP Top 25 场次", `${apCount} 场`, "ESPN curatedRank #1–25"],
-        ["NCAA Division 1", `${d1Count} 场`, `已匹配 Torvik ${(stateData.predictions || []).length} 场`],
-        ["2027 收盘 MAE", `${Number(oof.close_mae || 0).toFixed(3)}`, `q70 ±${Number(oof.close_q70_hw || 0).toFixed(1)} (n=${oof.market_sample_2027 || 0})`],
-        ["80/20 融合 MAE", `${Number(oof.blend_80_20_mae || 0).toFixed(3)}`, `纯统计 MAE ${Number(oof.stat_mae || 0).toFixed(3)}`]
+        ["2027 收盘 MAE", `${Number(oof.close_mae || 0).toFixed(3)}`, `SD ${Number(mp.sigma_market || 16.6).toFixed(2)} (n=${oof.market_sample_2027 || 0})`]
       ];
       document.getElementById("kpi-strip").innerHTML = cards.map(([lbl, val, sub]) => `
         <div class="p-3 rounded-xl bg-[var(--card)] border border-[var(--border)]">
@@ -145,10 +182,11 @@
 
       const makeOpt = g => {
         const tm = (g.tipoff_cst || "").replace(`${stateData.date_cst} `, "").replace(" CST", "");
-        const tail = g.matched && g.market_total !== null
-          ? ` · DK ${g.market_total.toFixed(1)} · ${g.tier}`
-          : ` · 暂无盘口/评分`;
-        return `<option value="${g.key}">${tm} | ${g.display_matchup}${tail}</option>`;
+        if (!g.matched) {
+          return `<option value="${g.key}">${tm} | ${g.display_matchup}${g.kalshi_main_line ? " · K " + g.kalshi_main_line.toFixed(1) : ""} · 无Torvik</option>`;
+        }
+        const pct = g.ou_prob_stat !== null ? `${(g.ou_prob_stat * 100).toFixed(0)}%` : "";
+        return `<option value="${g.key}">${tm} | ${g.display_matchup} · K ${g.ou_line.toFixed(1)} · ${g.ou_lean} ${pct}</option>`;
       };
 
       let html = "";
@@ -158,21 +196,18 @@
       if (d1.length > 0 && (groupFilter === "ALL" || groupFilter === "NCAA_D1")) {
         html += `<optgroup label="NCAA Division 1 (${d1.length})">` + d1.map(makeOpt).join("") + `</optgroup>`;
       }
-      if (!html) {
-        html = `<option value="">当前组别暂无比赛</option>`;
-      }
+      if (!html) html = `<option value="">当前组别暂无比赛</option>`;
       sel.innerHTML = html;
 
       if (!list.some(g => g.key === selectedKey)) {
         selectedKey = list.length ? list[0].key : "";
+        selectedStrike = null;
       }
       if (selectedKey) sel.value = selectedKey;
     }
 
     function logoImg(url, fallback) {
-      if (url) {
-        return `<img src="${url}" alt="${fallback}" class="w-10 h-10 object-contain rounded-md bg-white/90 p-0.5" onerror="this.style.display='none'" />`;
-      }
+      if (url) return `<img src="${url}" alt="${fallback}" class="w-10 h-10 object-contain rounded-md bg-white/90 p-0.5" onerror="this.style.display='none'" />`;
       return `<div class="w-10 h-10 rounded-md bg-[var(--secondary)] flex items-center justify-center text-xs font-bold">${fallback.slice(0, 4)}</div>`;
     }
 
@@ -180,7 +215,7 @@
       const g = allGames().find(x => x.key === selectedKey);
       const box = document.getElementById("detail-card");
       if (!g) {
-        box.innerHTML = `<div class="text-sm text-[var(--muted-foreground)]">请选择一场比赛查看详情。</div>`;
+        box.innerHTML = `<div class="text-sm text-[var(--muted-foreground)]">请选择一场比赛查看大小球概率。</div>`;
         return;
       }
       const awayLbl = g.away_rank ? `#${g.away_rank} ${g.away_team || g.away_name}` : (g.away_team || g.away_name);
@@ -193,24 +228,41 @@
               ${logoImg(g.away_logo, awayLbl)}
               <div>
                 <div class="font-bold text-base">${awayLbl} @ ${homeLbl}</div>
-                <div class="text-xs text-[var(--muted-foreground)]">${g.tipoff_cst}</div>
+                <div class="text-xs text-[var(--muted-foreground)]">${g.tipoff_cst}${g.kalshi_main_line ? " · Kalshi 主线 " + g.kalshi_main_line.toFixed(1) : ""}</div>
               </div>
               ${logoImg(g.home_logo, homeLbl)}
             </div>
             <div class="flex gap-2 items-center">${groupBadge(g.division_group)} ${tierBadge("")}</div>
           </div>
           <div class="p-3 rounded-lg bg-[var(--secondary)] text-xs text-[var(--muted-foreground)]">
-            ${g.note || "暂无 Torvik 评分或市场盘口，仅作赛程展示。"}
+            ${g.note || "暂无 Torvik 评分，无法计算纯统计大小球概率。"}
           </div>`;
         return;
       }
 
-      const lo = g.exp70_low, hi = g.exp70_high, mkt = g.market_total, stat = g.stat_center, anc = g.anchored_center;
-      const minV = Math.min(lo, stat, mkt ?? lo) - 5;
-      const maxV = Math.max(hi, stat, mkt ?? hi) + 5;
-      const pct = v => ((v - minV) / (maxV - minV) * 100).toFixed(2);
-      const diffTxt = g.diff_vs_mkt !== null ? `${g.diff_vs_mkt >= 0 ? "+" : ""}${g.diff_vs_mkt.toFixed(1)}` : "-";
-      const mktTxt = mkt !== null ? `${mkt.toFixed(1)}` : "暂无";
+      const strikes = g.kalshi_strikes || [];
+      if (selectedStrike === null || !strikes.some(s => s.strike === selectedStrike)) {
+        selectedStrike = g.kalshi_main_line !== null ? g.kalshi_main_line : g.ou_line;
+      }
+      const stObj = strikes.find(s => s.strike === selectedStrike);
+      const kPOver = stObj ? stObj.p_over : (g.kalshi_p_over ?? 0.5);
+      const kPUnder = 1 - kPOver;
+
+      const df = (stateData.model_params || {}).df || 6.0;
+      const sdStat = g.sigma_stat || 17.12;
+      const sdMkt = g.sigma_market || 16.60;
+      const pStatOver = pOverStudentT(g.stat_center, sdStat, selectedStrike, df);
+      const pStatUnder = 1 - pStatOver;
+      const p8020Over = pOverStudentT(g.anchored_center, sdMkt, selectedStrike, df);
+      const diffLine = g.stat_center - selectedStrike;
+      const lean = diffLine >= 2.0 ? "OVER" : (diffLine <= -2.0 ? "UNDER" : "PASS");
+      const edgeOver = (pStatOver - kPOver) * 100;
+      const edgeUnder = (pStatUnder - kPUnder) * 100;
+      const edge8020Over = (p8020Over - kPOver) * 100;
+
+      const strikeOpts = strikes.length
+        ? strikes.map(s => `<option value="${s.strike}" ${s.strike === selectedStrike ? "selected" : ""}>Over / Under ${s.strike.toFixed(1)} · Kalshi P(大) ${(s.p_over * 100).toFixed(1)}% (点差 ${(s.spread * 100).toFixed(0)}¢)</option>`).join("")
+        : `<option value="${g.ou_line}">Over / Under ${g.ou_line.toFixed(1)} (参考盘口)</option>`;
 
       box.innerHTML = `
         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -218,48 +270,61 @@
             ${logoImg(g.away_logo, awayLbl)}
             <div class="min-w-0">
               <div class="font-bold text-base sm:text-lg truncate">${awayLbl} @ ${homeLbl}</div>
-              <div class="text-xs text-[var(--muted-foreground)] tabular-nums">${g.tipoff_cst} · 让分 ${g.spread_details || "-"} · ${g.odds_provider || "ESPN"}</div>
+              <div class="text-xs text-[var(--muted-foreground)] tabular-nums">${g.tipoff_cst} · 节奏 ${g.exp_tempo.toFixed(1)} · 让分 ${g.spread_details || "-"} · ${g.kalshi_event || g.odds_provider}</div>
             </div>
             ${logoImg(g.home_logo, homeLbl)}
           </div>
-          <div class="flex gap-2 items-center">${groupBadge(g.division_group)} ${tierBadge(g.tier)}</div>
+          <div class="flex flex-wrap gap-1.5 items-center">${groupBadge(g.division_group)} ${leanBadge(lean)} ${tierBadge(g.tier)}</div>
+        </div>
+
+        <div class="p-3 rounded-lg bg-[var(--secondary)]/60 border border-[var(--border)] flex flex-wrap items-center gap-2">
+          <label for="strike-select" class="text-xs font-semibold whitespace-nowrap">切换 Kalshi 大小球档位：</label>
+          <select id="strike-select" class="flex-1 min-w-[220px] px-2.5 py-1.5 text-xs sm:text-sm rounded-md border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] font-mono">
+            ${strikeOpts}
+          </select>
         </div>
 
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
           <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
-            <div class="text-[11px] text-[var(--muted-foreground)]">DraftKings 盘口</div>
-            <div class="text-xl font-bold tabular-nums mt-0.5">${mktTxt}</div>
+            <div class="text-[11px] text-[var(--muted-foreground)]">当前选定盘口</div>
+            <div class="text-xl font-bold tabular-nums mt-0.5">${selectedStrike.toFixed(1)}</div>
+            <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">Torvik 差值 ${diffLine >= 0 ? "+" : ""}${diffLine.toFixed(1)}</div>
           </div>
-          <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
-            <div class="text-[11px] text-[var(--muted-foreground)]">Torvik 纯统计</div>
-            <div class="text-xl font-bold tabular-nums mt-0.5">${stat.toFixed(1)}</div>
-            <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">差值 ${diffTxt}</div>
+          <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--success)]/60">
+            <div class="text-[11px] text-[var(--muted-foreground)]">大球 P(Over ${selectedStrike.toFixed(1)})</div>
+            <div class="text-xl font-bold tabular-nums mt-0.5">${(pStatOver * 100).toFixed(1)}%</div>
+            <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">Kalshi ${(kPOver * 100).toFixed(1)}% · Edge ${edgeOver >= 0 ? "+" : ""}${edgeOver.toFixed(1)}%</div>
+          </div>
+          <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--warning)]/60">
+            <div class="text-[11px] text-[var(--muted-foreground)]">小球 P(Under ${selectedStrike.toFixed(1)})</div>
+            <div class="text-xl font-bold tabular-nums mt-0.5">${(pStatUnder * 100).toFixed(1)}%</div>
+            <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">Kalshi ${(kPUnder * 100).toFixed(1)}% · Edge ${edgeUnder >= 0 ? "+" : ""}${edgeUnder.toFixed(1)}%</div>
           </div>
           <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--primary)]">
-            <div class="text-[11px] text-[var(--foreground)] font-medium">80/20 锚定 70% 区间</div>
-            <div class="text-lg font-bold tabular-nums mt-0.5">${anc.toFixed(1)} ±${g.half_width_70.toFixed(1)}</div>
-            <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">[${lo.toFixed(1)}, ${hi.toFixed(1)}]</div>
-          </div>
-          <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
-            <div class="text-[11px] text-[var(--muted-foreground)]">预期回合节奏</div>
-            <div class="text-xl font-bold tabular-nums mt-0.5">${g.exp_tempo.toFixed(1)}</div>
-            <div class="text-[11px] text-[var(--muted-foreground)]">40分钟制</div>
+            <div class="text-[11px] text-[var(--foreground)] font-medium">保守 80/20 锚定</div>
+            <div class="text-xl font-bold tabular-nums mt-0.5">大 ${(p8020Over * 100).toFixed(1)}%</div>
+            <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">Edge ${edge8020Over >= 0 ? "+" : ""}${edge8020Over.toFixed(1)}% (均值 ${g.anchored_center.toFixed(1)})</div>
           </div>
         </div>
 
         <div class="space-y-1.5">
-          <div class="relative h-6 rounded-full bg-[var(--secondary)] border border-[var(--border)] overflow-hidden">
-            <div class="absolute top-0 bottom-0 opacity-35" style="left:${pct(lo)}%; width:${(pct(hi) - pct(lo)).toFixed(2)}%; background:var(--chart-1);"></div>
-            ${mkt !== null ? `<div title="DraftKings ${mkt}" class="absolute top-0.5 bottom-0.5 w-1 rounded" style="left:${pct(mkt)}%; background:var(--primary);"></div>` : ""}
-            <div title="Torvik ${stat}" class="absolute top-1 bottom-1 w-2.5 h-2.5 my-auto -ml-1.5 rounded-full border-2 border-[var(--foreground)] bg-[var(--card)]" style="left:${pct(stat)}%;"></div>
+          <div class="relative h-6 rounded-full overflow-hidden flex border border-[var(--border)]">
+            <div class="h-full flex items-center justify-start pl-2 text-[11px] font-semibold text-white" style="width:${(pStatOver * 100).toFixed(1)}%; background:var(--chart-2);">大 ${(pStatOver * 100).toFixed(1)}%</div>
+            <div class="h-full flex items-center justify-end pr-2 text-[11px] font-semibold text-white" style="width:${(pStatUnder * 100).toFixed(1)}%; background:var(--chart-5);">小 ${(pStatUnder * 100).toFixed(1)}%</div>
+            <div title="Kalshi 隐含 P(Over) ${(kPOver * 100).toFixed(1)}%" class="absolute top-0 bottom-0 w-1 bg-[var(--foreground)]" style="left:${(kPOver * 100).toFixed(1)}%;"></div>
           </div>
           <div class="flex justify-between text-[11px] text-[var(--muted-foreground)] tabular-nums">
-            <span>下限 ${lo.toFixed(1)}</span>
-            <span>竖线 = DraftKings · 圆点 = Torvik</span>
-            <span>上限 ${hi.toFixed(1)}</span>
+            <span>纯统计 Torvik 均值：${g.stat_center.toFixed(1)}</span>
+            <span>竖线 = Kalshi 隐含 P(大) ${(kPOver * 100).toFixed(1)}%</span>
+            <span>参考 DraftKings：${g.market_total !== null ? g.market_total.toFixed(1) : "-"}</span>
           </div>
         </div>
       `;
+
+      document.getElementById("strike-select").addEventListener("change", e => {
+        selectedStrike = Number(e.target.value);
+        renderDetail();
+      });
     }
 
     function renderTable() {
@@ -274,21 +339,26 @@
               <td class="py-2 pr-3 whitespace-nowrap">${tm}</td>
               <td class="py-2 pr-3 whitespace-nowrap">${groupBadge(g.division_group)}</td>
               <td class="py-2 pr-3 font-semibold whitespace-nowrap">${g.display_matchup}</td>
-              <td class="py-2 pr-3 text-[var(--muted-foreground)]" colspan="5">${g.note || "暂无盘口/评分"}</td>
+              <td class="py-2 pr-3 whitespace-nowrap">${g.kalshi_main_line ? g.kalshi_main_line.toFixed(1) : "-"}</td>
+              <td class="py-2 pr-3 text-[var(--muted-foreground)]" colspan="5">${g.note || "暂无 Torvik 评分"}</td>
               <td class="py-2 whitespace-nowrap">${tierBadge("")}</td>
             </tr>`;
         }
         const diffStr = g.diff_vs_mkt !== null ? `${g.diff_vs_mkt >= 0 ? "+" : ""}${g.diff_vs_mkt.toFixed(1)}` : "-";
+        const mktP = g.kalshi_p_over !== null ? `${(g.kalshi_p_over * 100).toFixed(1)}%` : "-";
+        const leanPct = g.ou_prob_stat !== null ? `${(g.ou_prob_stat * 100).toFixed(1)}%` : "-";
+        const edgeStr = g.ou_edge_stat !== null ? `${g.ou_edge_stat >= 0 ? "+" : ""}${(g.ou_edge_stat * 100).toFixed(1)}%` : "-";
         return `
           <tr class="border-b border-[var(--border)] last:border-b-0 cursor-pointer hover:bg-[var(--accent)] ${activeCls}" data-key="${g.key}">
             <td class="py-2 pr-3 whitespace-nowrap">${tm}</td>
             <td class="py-2 pr-3 whitespace-nowrap">${groupBadge(g.division_group)}</td>
             <td class="py-2 pr-3 font-semibold whitespace-nowrap">${g.display_matchup}</td>
-            <td class="py-2 pr-3 whitespace-nowrap">${g.market_total !== null ? g.market_total.toFixed(1) : "-"}</td>
+            <td class="py-2 pr-3 whitespace-nowrap font-mono">${g.ou_line !== null ? g.ou_line.toFixed(1) : "-"}</td>
+            <td class="py-2 pr-3 whitespace-nowrap">${mktP}</td>
             <td class="py-2 pr-3 whitespace-nowrap">${g.stat_center.toFixed(1)}</td>
             <td class="py-2 pr-3 whitespace-nowrap">${diffStr}</td>
-            <td class="py-2 pr-3 whitespace-nowrap font-mono">${g.anchored_center.toFixed(1)} [${g.exp70_low.toFixed(1)}, ${g.exp70_high.toFixed(1)}]</td>
-            <td class="py-2 pr-3 whitespace-nowrap">${g.exp_tempo.toFixed(1)}</td>
+            <td class="py-2 pr-3 whitespace-nowrap">${leanBadge(g.ou_lean)} <span class="ml-1 font-mono text-xs">${leanPct}</span></td>
+            <td class="py-2 pr-3 whitespace-nowrap font-mono">${edgeStr}</td>
             <td class="py-2 whitespace-nowrap">${tierBadge(g.tier)}</td>
           </tr>`;
       }).join("");
@@ -296,6 +366,7 @@
       document.querySelectorAll("#slate-tbody tr[data-key]").forEach(tr => {
         tr.addEventListener("click", () => {
           selectedKey = tr.dataset.key;
+          selectedStrike = null;
           document.getElementById("game-select").value = selectedKey;
           renderDetail();
           renderTable();
@@ -312,6 +383,7 @@
 
     document.getElementById("game-select").addEventListener("change", e => {
       selectedKey = e.target.value;
+      selectedStrike = null;
       renderDetail();
       renderTable();
     });
@@ -321,6 +393,7 @@
         document.querySelectorAll("[data-group]").forEach(b => b.classList.remove("active"));
         btn.classList.add("active");
         groupFilter = btn.dataset.group;
+        selectedStrike = null;
         renderDropdown();
         renderDetail();
         renderTable();
@@ -334,6 +407,7 @@
         const r = await fetch(RAW_URL + "?t=" + Date.now());
         if (r.ok) {
           stateData = await r.json();
+          selectedStrike = null;
           renderAll();
         }
       } catch (e) {}

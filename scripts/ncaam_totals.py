@@ -8,6 +8,9 @@ Does NOT modify NBA P-014 files or place trades.
 from __future__ import annotations
 
 import json
+import math
+import re
+import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -16,13 +19,152 @@ from typing import Any
 import duckdb
 import numpy as np
 import pandas as pd
+from scipy.stats import t as student_t
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import TimeSeriesSplit
 
 from scripts.config import CHICAGO_TZ
 
 NCAAM_DUCKDB_URL = "https://basketball-data.billmill.org/ncaam/ncaam.duckdb"
+KALSHI_NCAAM_TOTAL_SERIES = "KXNCAAMBTOTAL"
 DEFAULT_OUT_JSON = Path("reports/ncaam_totals_latest.json")
+DEFAULT_DF = 6.0
+
+
+def _student_t_over_prob(mu: float, sd: float, strike: float, df: float = DEFAULT_DF) -> float:
+    """Compute P(Total > strike) under variance-matched Student-t(mu, sd, df)."""
+    if sd <= 1e-6:
+        return 1.0 if mu > strike else 0.0
+    scale = sd * math.sqrt((df - 2.0) / df) if df > 2.0 else sd
+    return float(student_t.sf((strike - mu) / scale, df=df))
+
+
+def _norm_tok(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+
+def _parse_kalshi_mid_spread(m: dict[str, Any]) -> tuple[float | None, float | None]:
+    bid = m.get("yes_bid_dollars")
+    ask = m.get("yes_ask_dollars")
+    if bid is not None and ask is not None:
+        try:
+            b, a = float(bid), float(ask)
+            if 0.0 <= b <= a <= 1.0 and (a > 0):
+                return (b + a) / 2.0, a - b
+        except (TypeError, ValueError):
+            pass
+    yb, ya = m.get("yes_bid"), m.get("yes_ask")
+    if yb is not None and ya is not None:
+        try:
+            b, a = float(yb) / 100.0, float(ya) / 100.0
+            if 0.0 <= b <= a <= 1.0 and (a > 0):
+                return (b + a) / 2.0, a - b
+        except (TypeError, ValueError):
+            pass
+    return None, None
+
+
+def _fetch_kalshi_ncaam_ou_events(date_cst: str, max_pages: int = 8) -> dict[str, list[dict[str, Any]]]:
+    """Fetch open read-only Kalshi KXNCAAMBTOTAL Over/Under strikes for date_cst."""
+    dt = datetime.strptime(date_cst, "%Y-%m-%d")
+    date_tag = dt.strftime("%y%b%d").upper()  # e.g. 27JAN01
+    events: dict[str, list[dict[str, Any]]] = {}
+    cursor = ""
+    for _ in range(max_pages):
+        url = f"https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker={KALSHI_NCAAM_TOTAL_SERIES}&status=open&limit=200"
+        if cursor:
+            url += f"&cursor={cursor}"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        markets = payload.get("markets") or []
+        if not markets:
+            break
+        for m in markets:
+            ticker = str(m.get("ticker") or "")
+            if date_tag not in ticker:
+                continue
+            strike = m.get("floor_strike")
+            if strike is None:
+                continue
+            mid, spread = _parse_kalshi_mid_spread(m)
+            if mid is None or spread is None or spread > 0.12:
+                continue
+            ev = str(m.get("event_ticker") or "")
+            suffix = ev.split(date_tag, 1)[-1] if date_tag in ev else ev
+            events.setdefault(suffix.upper(), []).append(
+                {
+                    "strike": float(strike),
+                    "p_over": round(float(mid), 4),
+                    "spread": round(float(spread), 4),
+                    "ticker": ticker,
+                }
+            )
+        cursor = str(payload.get("cursor") or "")
+        if not cursor:
+            break
+        time.sleep(0.25)
+
+    for k in list(events.keys()):
+        events[k].sort(key=lambda x: x["strike"])
+    return events
+
+
+def _match_kalshi_event(
+    g: dict[str, Any],
+    kalshi_events: dict[str, list[dict[str, Any]]],
+    used: set[str],
+) -> tuple[str, list[dict[str, Any]]]:
+    """Match an ESPN NCAAM game to a Kalshi KXNCAAMBTOTAL event suffix."""
+    a_abbr = _norm_tok(g["matchup"].split("@")[0])
+    h_abbr = _norm_tok(g["matchup"].split("@")[1])
+    a_loc = _norm_tok(g.get("away_loc", ""))
+    h_loc = _norm_tok(g.get("home_loc", ""))
+
+    def _side_score(suffix: str, abbr: str, loc: str) -> int:
+        s = suffix.lower()
+        # Direct abbreviation match (e.g. can, mrst, uic, bel)
+        if abbr and abbr in s:
+            return 10 + len(abbr)
+        # First 3-4 chars of abbreviation or location (e.g. gweb/webb, nia/niag, spu/spc, pres/pre)
+        for cand in (loc, abbr):
+            if len(cand) >= 4 and cand[:4] in s:
+                return 7
+        for cand in (loc, abbr):
+            if len(cand) >= 3 and cand[:3] in s:
+                return 4
+        # Substring fallback for Gardner Webb -> WEBB
+        for part in re.split(r"[^a-z0-9]+", str(g.get("away_loc", "") + " " + g.get("home_loc", "")).lower()):
+            if len(part) >= 4 and part in s and (part in loc):
+                return 6
+        return 0
+
+    best_key = ""
+    best_score = 0
+    for suffix, strikes in kalshi_events.items():
+        if suffix in used or not strikes:
+            continue
+        sa = _side_score(suffix, a_abbr, a_loc)
+        sh = _side_score(suffix, h_abbr, h_loc)
+        if sa == 0 or sh == 0:
+            # Handle special aliases explicitly (e.g. SPU -> SPC, GWEB -> WEBB, UPST -> SCUS)
+            s_low = suffix.lower()
+            aliases = {
+                "spu": "spc", "gweb": "webb", "upst": "scus",
+                "wuut": "west", "nia": "niag", "mur": "murr",
+            }
+            if sa == 0 and a_abbr in aliases and aliases[a_abbr] in s_low:
+                sa = 8
+            if sh == 0 and h_abbr in aliases and aliases[h_abbr] in s_low:
+                sh = 8
+        if sa > 0 and sh > 0 and (sa + sh) > best_score:
+            best_score = sa + sh
+            best_key = suffix
+
+    if best_key:
+        used.add(best_key)
+        return best_key, kalshi_events[best_key]
+    return "", []
 
 FEAT_COLS = [
     "exp_tempo",
@@ -310,9 +452,23 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
         return f"{a_lbl} @ {h_lbl}"
 
     slate = _fetch_espn_ncaam_slate(target_date)
+    try:
+        kalshi_events = _fetch_kalshi_ncaam_ou_events(target_date)
+    except Exception:
+        kalshi_events = {}
+    used_kalshi: set[str] = set()
+    sigma_stat = round(float(ov["err_stat"].std(ddof=1)), 2) if len(ov) > 1 else 17.1
+    sigma_market = round(float(mkt_ov["err_close"].std(ddof=1)), 2) if len(mkt_ov) > 1 else 16.6
+
     predictions: list[dict[str, Any]] = []
     unmatched_games: list[dict[str, Any]] = []
     for g in slate:
+        k_event, k_strikes = _match_kalshi_event(g, kalshi_events, used_kalshi)
+        k_main = (
+            min(k_strikes, key=lambda s: abs(float(s["p_over"]) - 0.5))
+            if k_strikes
+            else None
+        )
         h_row = _find_team(g["home_id"], g["home_name"], g["home_loc"])
         a_row = _find_team(g["away_id"], g["away_name"], g["away_loc"])
         if h_row is None or a_row is None:
@@ -330,9 +486,13 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
                     "division_group": g["division_group"],
                     "tipoff_cst": g["tipoff_cst"],
                     "market_total": g["market_total"],
+                    "kalshi_event": k_event,
+                    "kalshi_main_line": k_main["strike"] if k_main else None,
+                    "kalshi_p_over": k_main["p_over"] if k_main else None,
+                    "kalshi_strikes": k_strikes,
                     "spread_details": g["spread_details"],
                     "odds_provider": g["odds_provider"],
-                    "note": "非 D1 对手或暂无 Torvik 评分 / 盘口",
+                    "note": "非 D1 对手，暂无 Torvik 评分（已匹配 Kalshi 盘口）" if k_main else "非 D1 对手或暂无 Torvik 评分 / 盘口",
                 }
             )
             continue
@@ -355,15 +515,50 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
         stat_center = round(float(final_reg.predict(x_s)[0]), 1)
         exp_tempo = round(float(rf["exp_tempo"].iloc[0]), 1)
 
-        mkt = g["market_total"]
+        # Primary Over/Under reference line: prefer live Kalshi main strike, else ESPN DraftKings line
+        ou_line = float(k_main["strike"]) if k_main else (float(g["market_total"]) if g["market_total"] is not None else None)
+        ou_source = "Kalshi" if k_main else (g["odds_provider"] or "ESPN")
+        k_p_over = float(k_main["p_over"]) if k_main else (0.50 if ou_line is not None else None)
+        k_p_under = round(1.0 - k_p_over, 4) if k_p_over is not None else None
+
+        mkt = g["market_total"] if g["market_total"] is not None else ou_line
         if mkt is not None:
             anchored_center = round(0.80 * float(mkt) + 0.20 * stat_center, 1)
             hw = round(blend_q70, 1)
-            diff_vs_mkt = round(stat_center - float(mkt), 1)
+            diff_vs_mkt = round(stat_center - float(ou_line), 1) if ou_line is not None else None
         else:
             anchored_center = stat_center
             hw = round(stat_q70, 1)
             diff_vs_mkt = None
+
+        if ou_line is not None:
+            p_stat_over = round(_student_t_over_prob(stat_center, sigma_stat, ou_line, df=DEFAULT_DF), 4)
+            p_stat_under = round(1.0 - p_stat_over, 4)
+            p_model_over = round(_student_t_over_prob(anchored_center, sigma_market, ou_line, df=DEFAULT_DF), 4)
+            p_model_under = round(1.0 - p_model_over, 4)
+            edge_over_stat = round(p_stat_over - float(k_p_over), 4) if k_p_over is not None else None
+            edge_under_stat = round(p_stat_under - float(k_p_under), 4) if k_p_under is not None else None
+            edge_over_8020 = round(p_model_over - float(k_p_over), 4) if k_p_over is not None else None
+            if diff_vs_mkt is not None and diff_vs_mkt >= 2.0:
+                ou_lean = "OVER"
+                ou_edge_stat = edge_over_stat
+                ou_prob_stat = p_stat_over
+                ou_prob_8020 = p_model_over
+            elif diff_vs_mkt is not None and diff_vs_mkt <= -2.0:
+                ou_lean = "UNDER"
+                ou_edge_stat = edge_under_stat
+                ou_prob_stat = p_stat_under
+                ou_prob_8020 = p_model_under
+            else:
+                ou_lean = "PASS"
+                ou_edge_stat = max(edge_over_stat or 0.0, edge_under_stat or 0.0)
+                ou_prob_stat = max(p_stat_over, p_stat_under)
+                ou_prob_8020 = max(p_model_over, p_model_under)
+        else:
+            p_stat_over = p_stat_under = p_model_over = p_model_under = None
+            edge_over_stat = edge_under_stat = edge_over_8020 = None
+            ou_lean = "PASS"
+            ou_edge_stat = ou_prob_stat = ou_prob_8020 = None
 
         sp_abs = g["market_spread_abs"]
         if exp_tempo > 70.5 or (sp_abs is not None and sp_abs >= 14.0):
@@ -387,6 +582,26 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
                 "division_group": g["division_group"],
                 "tipoff_cst": g["tipoff_cst"],
                 "market_total": mkt,
+                "ou_line": ou_line,
+                "ou_source": ou_source,
+                "kalshi_event": k_event,
+                "kalshi_main_line": k_main["strike"] if k_main else None,
+                "kalshi_p_over": k_p_over,
+                "kalshi_p_under": k_p_under,
+                "kalshi_strikes": k_strikes,
+                "p_stat_over": p_stat_over,
+                "p_stat_under": p_stat_under,
+                "p_model_over": p_model_over,
+                "p_model_under": p_model_under,
+                "edge_over_stat": edge_over_stat,
+                "edge_under_stat": edge_under_stat,
+                "edge_over_8020": edge_over_8020,
+                "ou_lean": ou_lean,
+                "ou_prob_stat": ou_prob_stat,
+                "ou_prob_8020": ou_prob_8020,
+                "ou_edge_stat": ou_edge_stat,
+                "sigma_stat": sigma_stat,
+                "sigma_market": sigma_market,
                 "spread_details": g["spread_details"],
                 "odds_provider": g["odds_provider"],
                 "exp_tempo": exp_tempo,
@@ -401,11 +616,18 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
         )
 
     ap_top25_total = sum(1 for g in slate if g["is_top25"])
+    kalshi_matched = sum(1 for p in predictions if p.get("kalshi_main_line") is not None)
     output = {
         "stats_only_mode": True,
         "date_cst": target_date,
         "generated_at_cst": datetime.now(CHICAGO_TZ).strftime("%Y-%m-%d %H:%M CST"),
         "rating_date_max": str(teams_df["rating_date"].max()) if len(teams_df) else "",
+        "model_params": {
+            "dist": "Student-t",
+            "df": DEFAULT_DF,
+            "sigma_stat": sigma_stat,
+            "sigma_market": sigma_market,
+        },
         "oof_validation": {
             "total_games_train": int(len(hist_f)),
             "oof_games_stat": int(len(ov)),
@@ -423,6 +645,7 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
         },
         "slate_total_espn": len(slate),
         "slate_matched_torvik": len(predictions),
+        "kalshi_matched_count": kalshi_matched,
         "ap_top25_count": ap_top25_total,
         "d1_other_count": len(slate) - ap_top25_total,
         "predictions": predictions,
@@ -441,7 +664,7 @@ def generate_ncaam_dashboard_png(
     data: dict[str, Any],
     output_path: Path = DEFAULT_DASHBOARD_PNG,
 ) -> Path:
-    """Render a clean NCAAM Men's Basketball totals overview dashboard PNG."""
+    """Render an Over/Under probability & edge overview dashboard PNG tailored for Kalshi NCAAM."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -451,13 +674,14 @@ def generate_ncaam_dashboard_png(
     preds = data.get("predictions", [])
     unmatched = data.get("unmatched_games", [])
     oof = data.get("oof_validation", {})
+    mp = data.get("model_params", {})
     date_cst = str(data.get("date_cst") or "")
     gen_cst = str(data.get("generated_at_cst") or "")
 
     n_games = max(len(preds), 1)
-    fig_h = max(7.4, 3.0 + n_games * 0.54)
-    fig = plt.figure(figsize=(14.2, fig_h), dpi=160, facecolor="#f8fafc")
-    gs = fig.add_gridspec(2, 1, height_ratios=[1.25, max(n_games * 0.58, 3.4)], hspace=0.20)
+    fig_h = max(7.5, 3.05 + n_games * 0.54)
+    fig = plt.figure(figsize=(14.4, fig_h), dpi=160, facecolor="#f8fafc")
+    gs = fig.add_gridspec(2, 1, height_ratios=[1.28, max(n_games * 0.58, 3.4)], hspace=0.22)
 
     ax_kpi = fig.add_subplot(gs[0])
     ax_kpi.set_xlim(0, 100)
@@ -465,108 +689,122 @@ def generate_ncaam_dashboard_png(
     ax_kpi.axis("off")
 
     ax_kpi.text(
-        0.5, 9.2,
-        f"NCAA Men's Basketball Totals Overview  |  Slate: {date_cst}",
+        0.5, 9.25,
+        f"NCAA Men's Basketball Over/Under (Kalshi)  |  Slate: {date_cst}",
         fontsize=15, fontweight="bold", color="#0f172a", va="top",
     )
     ax_kpi.text(
         0.5, 7.35,
-        f"Statistical Learning Mode Only  |  Torvik Prior-Day Ratings ({str(data.get('rating_date_max',''))[:10]})  |  Generated: {gen_cst}",
-        fontsize=9.3, color="#475569", va="top",
+        f"Statistical Learning Mode Only  |  Student-t (df={mp.get('df',6.0)}, SD={mp.get('sigma_stat',17.1)})  |  Torvik Prior-Day ({str(data.get('rating_date_max',''))[:10]})  |  {gen_cst}",
+        fontsize=9.1, color="#475569", va="top",
     )
 
+    n_over = sum(1 for p in preds if p.get("ou_lean") == "OVER")
+    n_under = sum(1 for p in preds if p.get("ou_lean") == "UNDER")
+    n_pass = sum(1 for p in preds if p.get("ou_lean") == "PASS")
     cards = [
-        ("OOF STAT MAE", f"{oof.get('stat_mae', 0):.3f}", f"{oof.get('oof_games_stat', 0):,} D1 games", "#eff6ff", "#3b82f6"),
-        ("2027 CLOSE MAE", f"{oof.get('close_mae', 0):.3f}", f"q70: +/-{oof.get('close_q70_hw', 0):.2f} ({oof.get('market_sample_2027', 0):,})", "#f0fdf4", "#22c55e"),
-        ("80/20 ANCHORED", f"{oof.get('blend_80_20_mae', 0):.3f}", f"70% HW: +/-{oof.get('blend_80_20_q70_hw', 0):.1f} pts", "#ecfeff", "#06b6d4"),
-        ("AP TOP 25 TODAY", f"{data.get('ap_top25_count', 0)} game(s)", "Ranked via ESPN curatedRank", "#fefce8", "#eab308"),
-        ("NCAA D1 MATCHED", f"{len(preds)} / {data.get('slate_total_espn', 0)}", f"{len(unmatched)} non-D1/no-odds", "#faf5ff", "#a855f7"),
+        ("KALSHI O/U MATCHED", f"{data.get('kalshi_matched_count', 0)} / {len(preds)} D1", "Live KXNCAAMBTOTAL strikes", "#eff6ff", "#3b82f6"),
+        ("LEAN SUMMARY", f"OVER {n_over} | UNDER {n_under}", f"PASS {n_pass} (|diff| < 2.0 pts)", "#f0fdf4", "#22c55e"),
+        ("OOF STAT MAE", f"{oof.get('stat_mae', 0):.3f}", f"{oof.get('oof_games_stat', 0):,} D1 games", "#ecfeff", "#06b6d4"),
+        ("2027 CLOSE MAE", f"{oof.get('close_mae', 0):.3f}", f"SD {mp.get('sigma_market', 16.6):.2f} ({oof.get('market_sample_2027', 0):,})", "#fff7ed", "#f97316"),
+        ("AP TOP 25 TODAY", f"{data.get('ap_top25_count', 0)} game(s)", "Warning: Jan conf bias +3~4", "#fefce8", "#eab308"),
     ]
     card_w, gap = 18.8, 1.25
     for idx, (title, main_val, sub_val, bg, border) in enumerate(cards):
         x0 = 0.5 + idx * (card_w + gap)
         rect = mpatches.FancyBboxPatch(
-            (x0, 0.7), card_w, 5.2,
+            (x0, 0.55), card_w, 5.15,
             boxstyle="round,pad=0.3,rounding_size=0.4",
             facecolor=bg, edgecolor=border, linewidth=1.3,
         )
         ax_kpi.add_patch(rect)
-        ax_kpi.text(x0 + 0.65, 4.95, title, fontsize=7.4, fontweight="bold", color="#475569")
-        ax_kpi.text(x0 + 0.65, 2.95, main_val, fontsize=9.8, fontweight="bold", color="#0f172a")
-        ax_kpi.text(x0 + 0.65, 1.25, sub_val, fontsize=7.0, color="#334155")
+        ax_kpi.text(x0 + 0.65, 4.85, title, fontsize=7.3, fontweight="bold", color="#475569")
+        ax_kpi.text(x0 + 0.65, 2.85, main_val, fontsize=9.5, fontweight="bold", color="#0f172a")
+        ax_kpi.text(x0 + 0.65, 1.15, sub_val, fontsize=6.9, color="#334155")
 
+    # Diverging probability chart centered at 50% (right = OVER %, left = UNDER %)
     ax = fig.add_subplot(gs[1])
     ax.set_facecolor("#ffffff")
 
     ordered = list(reversed(preds))
     y_positions = list(range(len(ordered)))
-    vals: list[float] = []
-    for p in ordered:
-        vals.extend([float(p["exp70_low"]), float(p["exp70_high"]), float(p["stat_center"])])
-        if p.get("market_total") is not None:
-            vals.append(float(p["market_total"]))
-    min_x = (min(vals) - 6.0) if vals else 105.0
-    max_x = (max(vals) + 46.0) if vals else 210.0
-
-    tier_colors = {
-        "HIGH": ("#dbeafe", "#2563eb", "#1e3a8a"),
-        "MEDIUM": ("#fef3c7", "#d97706", "#92400e"),
-        "LOW": ("#fee2e2", "#dc2626", "#991b1b"),
-    }
 
     for y, p in zip(y_positions, ordered):
-        tier = str(p.get("tier") or "MEDIUM")
-        face, edge, txt_col = tier_colors.get(tier, tier_colors["MEDIUM"])
-        lo, hi = float(p["exp70_low"]), float(p["exp70_high"])
-        center = float(p["anchored_center"])
-        stat_c = float(p["stat_center"])
-        mkt = p.get("market_total")
+        lean = str(p.get("ou_lean") or "PASS")
+        p_over = float(p.get("p_stat_over") if p.get("p_stat_over") is not None else 0.5) * 100.0
+        p_8020 = float(p.get("p_model_over") if p.get("p_model_over") is not None else 0.5) * 100.0
+        k_prob = float(p.get("kalshi_p_over") if p.get("kalshi_p_over") is not None else 0.5) * 100.0
+        delta = p_over - 50.0
 
-        ax.barh(y, hi - lo, left=lo, height=0.56, color=face, edgecolor=edge, linewidth=1.35, zorder=2)
-        if mkt is not None:
-            ax.scatter([float(mkt)], [y], color=edge, marker="D", s=38, zorder=4)
-        ax.scatter([stat_c], [y], color="#0f172a", facecolor="#ffffff", marker="o", s=34, linewidths=1.5, zorder=5)
+        if lean == "OVER":
+            face, edge, txt_col = "#bbf7d0", "#16a34a", "#166534"
+        elif lean == "UNDER":
+            face, edge, txt_col = "#fed7aa", "#ea580c", "#9a3412"
+        else:
+            face, edge, txt_col = "#e2e8f0", "#64748b", "#334155"
 
+        # Bar from 50% to Torvik P(Over)
+        left_x = min(50.0, p_over)
+        width = max(abs(delta), 0.4)
+        ax.barh(y, width, left=left_x, height=0.56, color=face, edgecolor=edge, linewidth=1.35, zorder=2)
+        # Small marker for conservative 80/20 anchored P(Over)
+        ax.scatter([p_8020], [y], color="#0f172a", marker="|", s=140, linewidths=2.2, zorder=4)
+        # Tiny diamond for live Kalshi implied P(Over)
+        ax.scatter([k_prob], [y], color="#2563eb", marker="D", s=26, zorder=5)
+
+        line_val = p.get("ou_line")
+        line_str = f"{float(line_val):.1f}" if line_val is not None else "-"
         diff = p.get("diff_vs_mkt")
-        diff_str = f"({diff:+.1f})" if diff is not None else ""
-        mkt_str = f"DK {float(mkt):.1f}" if mkt is not None else "No Line"
-        rk_tag = "[TOP25] " if p.get("is_top25") else ""
-        note_txt = (
-            f"{rk_tag}{mkt_str} | Torvik {stat_c:.1f} {diff_str} | "
-            f"[{lo:.0f}-{hi:.0f}] | T:{p['exp_tempo']:.1f} [{tier}]"
+        diff_str = f"{diff:+.1f}" if diff is not None else "-"
+        lean_pct = p.get("ou_prob_stat")
+        lean_pct_str = f"{float(lean_pct)*100:.1f}%" if lean_pct is not None else "-"
+        edge_v = p.get("ou_edge_stat")
+        edge_str = f"{float(edge_v)*100:+.1f}%" if edge_v is not None else "-"
+        src_tag = "K" if p.get("kalshi_main_line") is not None else "DK"
+        note = (
+            f"{src_tag} {line_str} (mkt {k_prob:.0f}%) | Torvik {p['stat_center']:.1f} ({diff_str}) "
+            f"-> {lean} {lean_pct_str} | Edge {edge_str} [{p['tier']}]"
         )
-        anchor_x = max(hi, stat_c, float(mkt) if mkt is not None else hi) + 1.6
-        ax.text(anchor_x, y, note_txt, va="center", ha="left", fontsize=7.9, color=txt_col, fontweight="bold" if tier == "LOW" else "normal")
+        ax.text(78.2, y, note, va="center", ha="left", fontsize=7.75, color=txt_col, fontweight="bold" if lean != "PASS" else "normal")
 
+    ax.axvline(50.0, color="#0f172a", linewidth=1.3, linestyle="-", alpha=0.75, zorder=3)
+    ax.set_yticks(y_positions)
     y_labels = [
         f"{p['display_matchup']} ({str(p.get('tipoff_cst', '')).replace(f'{date_cst} ', '').replace(' CST', '')})"
         for p in ordered
     ]
-    ax.set_yticks(y_positions)
     ax.set_yticklabels(y_labels, fontsize=8.8, fontweight="bold", color="#0f172a")
-    ax.set_xlim(min_x, max_x)
-    ax.set_xlabel("Total Points (80% Market + 20% Torvik Anchored 70% Interval)", fontsize=9.5, color="#334155")
+    ax.set_xlim(26, 128)
+    ax.set_xticks([30, 40, 50, 60, 70])
+    ax.set_xticklabels(["30%\n(UNDER)", "40%", "50%\n(EVEN)", "60%", "70%\n(OVER)"], fontsize=8.3, color="#334155")
+    ax.set_xlabel("Torvik Pure-Stat P(OVER main line) vs Kalshi Market Probability", fontsize=9.3, color="#334155")
     ax.grid(axis="x", linestyle="--", alpha=0.35, color="#94a3b8")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
 
     legend_handles = [
-        mpatches.Patch(facecolor="#dbeafe", edgecolor="#2563eb", label="HIGH Stability"),
-        mpatches.Patch(facecolor="#fef3c7", edgecolor="#d97706", label="MEDIUM"),
-        mpatches.Patch(facecolor="#fee2e2", edgecolor="#dc2626", label="LOW (Fast Tempo/Big Spread)"),
-        plt.Line2D([0], [0], marker="D", color="w", label="DraftKings Line", markerfacecolor="#2563eb", markersize=6.5),
-        plt.Line2D([0], [0], marker="o", color="w", label="Torvik Stat Center", markerfacecolor="#ffffff", markeredgecolor="#0f172a", markeredgewidth=1.4, markersize=6.5),
+        mpatches.Patch(facecolor="#bbf7d0", edgecolor="#16a34a", label="OVER Lean (diff >= +2.0)"),
+        mpatches.Patch(facecolor="#fed7aa", edgecolor="#ea580c", label="UNDER Lean (diff <= -2.0)"),
+        mpatches.Patch(facecolor="#e2e8f0", edgecolor="#64748b", label="PASS (|diff| < 2.0)"),
+        plt.Line2D([0], [0], marker="D", color="w", label="Kalshi P(Over)", markerfacecolor="#2563eb", markersize=6.0),
+        plt.Line2D([0], [0], marker="|", color="#0f172a", label="80/20 Anchored P(Over)", linestyle="None", markersize=9.5, markeredgewidth=2.0),
     ]
-    ax.legend(handles=legend_handles, loc="upper left", bbox_to_anchor=(0, 1.12), ncol=5, frameon=True, facecolor="#ffffff", edgecolor="#e2e8f0", fontsize=7.8)
+    ax.legend(handles=legend_handles, loc="upper left", bbox_to_anchor=(0, 1.13), ncol=5, frameon=True, facecolor="#ffffff", edgecolor="#e2e8f0", fontsize=7.6)
 
+    note_parts = []
     if unmatched:
-        u_txt = "Unmatched (AP Top 25 / Non-D1 or No Line): " + "; ".join(
-            f"{u['display_matchup']} ({u['away_name']} vs {u['home_name']})" for u in unmatched[:3]
+        note_parts.append(
+            "AP Top 25 / Unmatched: " + "; ".join(
+                f"{u['display_matchup']} (Kalshi {u['kalshi_main_line']:.1f}, non-D1 no Torvik)"
+                if u.get("kalshi_main_line") else f"{u['display_matchup']} (no line)"
+                for u in unmatched[:2]
+            )
         )
-        fig.text(0.06, 0.012, u_txt, fontsize=7.8, color="#64748b", style="italic")
+    note_parts.append("Note: Early-season Jan conference games may run slower than Nov-Dec Torvik ratings (check 80/20 marker).")
+    fig.text(0.055, 0.012, " | ".join(note_parts), fontsize=7.6, color="#64748b", style="italic")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.subplots_adjust(left=0.145, right=0.985, top=0.94, bottom=0.11 if unmatched else 0.09)
+    fig.subplots_adjust(left=0.145, right=0.985, top=0.94, bottom=0.12)
     fig.savefig(output_path, dpi=160, facecolor=fig.get_facecolor())
     plt.close(fig)
     return output_path
@@ -578,5 +816,8 @@ if __name__ == "__main__":
     arg_date = sys.argv[1].strip() if len(sys.argv) > 1 and sys.argv[1].strip() else None
     res = run_ncaam_totals(date_cst=arg_date)
     png_out = generate_ncaam_dashboard_png(res)
-    print(f"Saved JSON: {DEFAULT_OUT_JSON} | PNG: {png_out} | Top25: {res['ap_top25_count']} | D1 matched: {res['slate_matched_torvik']}/{res['slate_total_espn']}")
+    print(
+        f"Saved JSON: {DEFAULT_OUT_JSON} | PNG: {png_out} | "
+        f"Kalshi O/U: {res['kalshi_matched_count']}/{res['slate_matched_torvik']} | Top25: {res['ap_top25_count']}"
+    )
 
