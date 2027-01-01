@@ -98,6 +98,11 @@ def main() -> None:
     parser.add_argument("--date", type=str, default=today_chicago_str(), help="YYYY-MM-DD (CST)")
     parser.add_argument("--dry-run", action="store_true", help="Run with local sample fixture")
     parser.add_argument("--no-push", action="store_true", help="Skip pushing reports to GitHub")
+    parser.add_argument(
+        "--skip-started",
+        action="store_true",
+        help="Skip games that have already tipped off or settled (for pregame refreshes)",
+    )
     parser.add_argument("--strict", action="store_true", help="Exit non-zero on network degradation")
     parser.add_argument(
         "--fixture",
@@ -119,7 +124,13 @@ def main() -> None:
     if args.action == "morning":
         try:
             n = _run_with_network_retry(
-                lambda: run_morning_slate(source, args.date, db_path=args.db, half_width=args.half_width),
+                lambda: run_morning_slate(
+                    source,
+                    args.date,
+                    db_path=args.db,
+                    half_width=args.half_width,
+                    skip_started=args.skip_started,
+                ),
                 dry_run=args.dry_run,
                 label=f"morning {args.date}",
             )

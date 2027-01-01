@@ -1004,11 +1004,27 @@ def derive_bucket_probs_from_strikes(strikes: dict[float | str, float]) -> dict[
     return {k: round(v / total_p, 4) for k, v in raw.items()}
 
 
+def parse_tipoff_cst(tipoff_str: str | None) -> datetime | None:
+    """Parse 'YYYY-MM-DD HH:MM CST/CDT' string into an America/Chicago aware datetime."""
+    raw = str(tipoff_str or "").strip()
+    if not raw:
+        return None
+    cleaned = raw.replace(" CST", "").replace(" CDT", "").strip()
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(cleaned, fmt).replace(tzinfo=CHICAGO_TZ)
+        except ValueError:
+            continue
+    return None
+
+
 def run_morning_slate(
     source: SlateDataSource,
     date_cst: str,
     db_path: Path = DB_PATH,
     half_width: float = DEFAULT_HALF_WIDTH,
+    skip_started: bool = False,
+    now_cst: datetime | None = None,
 ) -> int:
     """Fetch schedule, injury flags, and consensus totals; write baseline & adaptive ranges."""
     schedule = source.fetch_schedule(date_cst)
@@ -1016,11 +1032,24 @@ def run_morning_slate(
     lines = source.fetch_consensus_totals(date_cst)
     active_params = get_active_model_params(db_path)
 
+    current_cst = now_cst or datetime.now(CHICAGO_TZ)
     default_source = "Sample" if isinstance(source, LocalSampleDataSource) else "Kalshi"
     conn = get_connection(db_path)
     count = 0
     try:
         for game in schedule:
+            if skip_started:
+                tip_dt = parse_tipoff_cst(game.tipoff_cst)
+                if tip_dt is not None and current_cst >= tip_dt:
+                    print(f"[skip-started] {game.matchup} ({game.tipoff_cst}) 已开赛，保留赛前快照。")
+                    continue
+                done_row = conn.execute(
+                    "SELECT actual_total FROM games WHERE date = ? AND matchup = ?",
+                    (date_cst, game.matchup),
+                ).fetchone()
+                if done_row is not None and done_row["actual_total"] is not None:
+                    print(f"[skip-started] {game.matchup} 已有终场比分，保留赛前快照。")
+                    continue
             line = lines.get(game.matchup)
             inj = injuries.get(game.matchup, InjuryEntry(matchup=game.matchup))
             is_b2b = detect_b2b(conn, date_cst, game.matchup)
