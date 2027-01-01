@@ -1,0 +1,274 @@
+{
+  "stats_only_mode": true,
+  "oof_games": 3485,
+  "quarters_games": 2954,
+  "ot_games_total": 131,
+  "ot_rate_pct": 4.45,
+  "ot_extra_pts_mean": 24.25,
+  "ot_extra_pts_sd": 8.46,
+  "team_totals": {
+    "home_stat": {
+      "n": 3485,
+      "mae": 9.481,
+      "rmse": 11.84,
+      "sd": 11.83,
+      "mean_err": -0.54,
+      "q70_hw": 12.46
+    },
+    "home_market": {
+      "n": 3485,
+      "mae": 9.005,
+      "rmse": 11.278,
+      "sd": 11.28,
+      "mean_err": 0.05,
+      "q70_hw": 11.88
+    },
+    "away_stat": {
+      "n": 3485,
+      "mae": 9.357,
+      "rmse": 11.759,
+      "sd": 11.76,
+      "mean_err": 0.16,
+      "q70_hw": 12.23
+    },
+    "away_market": {
+      "n": 3485,
+      "mae": 8.964,
+      "rmse": 11.237,
+      "sd": 11.24,
+      "mean_err": 0.27,
+      "q70_hw": 11.5
+    },
+    "sum_stat": {
+      "n": 3485,
+      "mae": 14.724,
+      "rmse": 18.506,
+      "sd": 18.5,
+      "mean_err": -0.38,
+      "q70_hw": 19.09
+    },
+    "sum_market": {
+      "n": 3485,
+      "mae": 14.227,
+      "rmse": 17.84,
+      "sd": 17.84,
+      "mean_err": 0.32,
+      "q70_hw": 18.5
+    }
+  },
+  "spread_and_moneyline": {
+    "margin_stat": {
+      "n": 3485,
+      "mae": 11.525,
+      "rmse": 14.652,
+      "sd": 14.64,
+      "mean_err": -0.68,
+      "q70_hw": 14.81
+    },
+    "margin_market": {
+      "n": 3485,
+      "mae": 10.704,
+      "rmse": 13.735,
+      "sd": 13.74,
+      "mean_err": -0.22,
+      "q70_hw": 13.5
+    },
+    "home_win_rate": 53.69,
+    "winner_acc_stat": 64.99,
+    "winner_acc_market": 69.1,
+    "prob_stat": {
+      "n": 3485,
+      "brier": 0.2181,
+      "logloss": 0.6255,
+      "auc": 0.7014,
+      "acc": 64.56
+    },
+    "prob_market": {
+      "n": 1728,
+      "brier": 0.1979,
+      "logloss": 0.5785,
+      "auc": 0.7595,
+      "acc": 68.81
+    },
+    "prob_blend_85_15": {
+      "n": 1728,
+      "brier": 0.1982,
+      "logloss": 0.5795,
+      "auc": 0.7598
+    },
+    "market_calibration": [
+      {
+        "bin": "(0.0, 0.25]",
+        "n": 175,
+        "mkt_prob_mean": 17.8,
+        "actual_win_rate": 14.3
+      },
+      {
+        "bin": "(0.25, 0.4]",
+        "n": 292,
+        "mkt_prob_mean": 33.0,
+        "actual_win_rate": 31.8
+      },
+      {
+        "bin": "(0.4, 0.5]",
+        "n": 255,
+        "mkt_prob_mean": 45.0,
+        "actual_win_rate": 45.9
+      },
+      {
+        "bin": "(0.5, 0.6]",
+        "n": 260,
+        "mkt_prob_mean": 55.3,
+        "actual_win_rate": 52.7
+      },
+      {
+        "bin": "(0.6, 0.75]",
+        "n": 394,
+        "mkt_prob_mean": 67.4,
+        "actual_win_rate": 69.0
+      },
+      {
+        "bin": "(0.75, 1.0]",
+        "n": 352,
+        "mkt_prob_mean": 82.8,
+        "actual_win_rate": 83.0
+      }
+    ]
+  },
+  "period_distributions": [
+    {
+      "period": "Q1 (第一节)",
+      "n": 2954,
+      "mean": 57.58,
+      "sd": 8.41,
+      "q70_hw": 8.58,
+      "cv_pct": 14.61,
+      "skew": 0.074,
+      "excess_kurtosis": 0.068
+    },
+    {
+      "period": "Q2 (第二节)",
+      "n": 2954,
+      "mean": 56.99,
+      "sd": 8.53,
+      "q70_hw": 8.99,
+      "cv_pct": 14.97,
+      "skew": 0.04,
+      "excess_kurtosis": 0.024
+    },
+    {
+      "period": "Q3 (第三节)",
+      "n": 2954,
+      "mean": 57.97,
+      "sd": 8.71,
+      "q70_hw": 9.03,
+      "cv_pct": 15.02,
+      "skew": 0.068,
+      "excess_kurtosis": -0.099
+    },
+    {
+      "period": "Q4 (第四节常规)",
+      "n": 2954,
+      "mean": 55.09,
+      "sd": 9.04,
+      "q70_hw": 9.09,
+      "cv_pct": 16.42,
+      "skew": 0.116,
+      "excess_kurtosis": 0.096
+    },
+    {
+      "period": "1H (上半场)",
+      "n": 2954,
+      "mean": 114.58,
+      "sd": 12.47,
+      "q70_hw": 12.58,
+      "cv_pct": 10.88,
+      "skew": 0.038,
+      "excess_kurtosis": -0.028
+    },
+    {
+      "period": "2H (下半场常规)",
+      "n": 2954,
+      "mean": 113.06,
+      "sd": 13.34,
+      "q70_hw": 13.94,
+      "cv_pct": 11.8,
+      "skew": 0.114,
+      "excess_kurtosis": 0.025
+    },
+    {
+      "period": "48分钟常规全场",
+      "n": 2954,
+      "mean": 227.64,
+      "sd": 19.13,
+      "q70_hw": 19.64,
+      "cv_pct": 8.4,
+      "skew": 0.076,
+      "excess_kurtosis": -0.051
+    },
+    {
+      "period": "全场(含加时)",
+      "n": 2954,
+      "mean": 228.72,
+      "sd": 19.75,
+      "q70_hw": 20.28,
+      "cv_pct": 8.64,
+      "skew": 0.17,
+      "excess_kurtosis": 0.088
+    }
+  ],
+  "ot_by_spread": [
+    {
+      "spread_tier": "0–2.5 (极焦灼)",
+      "n": 581,
+      "ot_games": 30,
+      "ot_rate_pct": 5.16
+    },
+    {
+      "spread_tier": "3.0–5.5 (小分差)",
+      "n": 808,
+      "ot_games": 34,
+      "ot_rate_pct": 4.21
+    },
+    {
+      "spread_tier": "6.0–8.5 (中分差)",
+      "n": 675,
+      "ot_games": 31,
+      "ot_rate_pct": 4.59
+    },
+    {
+      "spread_tier": "9.0–12.5 (大让分)",
+      "n": 552,
+      "ot_games": 27,
+      "ot_rate_pct": 4.89
+    },
+    {
+      "spread_tier": "13+ (悬殊盘)",
+      "n": 326,
+      "ot_games": 9,
+      "ot_rate_pct": 2.76
+    }
+  ],
+  "ot_by_total_tier": [
+    {
+      "total_tier": "<=218",
+      "n": 338,
+      "ot_rate_pct": 5.03
+    },
+    {
+      "total_tier": "218.5-226",
+      "n": 824,
+      "ot_rate_pct": 4.37
+    },
+    {
+      "total_tier": "226.5-234",
+      "n": 1037,
+      "ot_rate_pct": 3.76
+    },
+    {
+      "total_tier": ">234",
+      "n": 743,
+      "ot_rate_pct": 5.25
+    }
+  ]
+}
