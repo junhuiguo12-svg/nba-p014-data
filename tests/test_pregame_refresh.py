@@ -131,12 +131,20 @@ def test_run_morning_slate_skip_started_locks_inplay_game(tmp_path: Path) -> Non
 
     conn = get_connection(db_path)
     try:
-        sas = conn.execute("SELECT consensus_total, injury_flag FROM games WHERE matchup='SAS @ CHA'").fetchone()
-        nyk = conn.execute("SELECT consensus_total, injury_flag FROM games WHERE matchup='NYK @ PHX'").fetchone()
+        sas = conn.execute(
+            "SELECT consensus_total, injury_flag, open_total, line_move FROM games WHERE matchup='SAS @ CHA'"
+        ).fetchone()
+        nyk = conn.execute(
+            "SELECT consensus_total, injury_flag, open_total, line_move FROM games WHERE matchup='NYK @ PHX'"
+        ).fetchone()
     finally:
         conn.close()
 
     assert sas["consensus_total"] == 207.5
     assert sas["injury_flag"] == "NORMAL"
+    assert sas["open_total"] == 207.5
+    assert sas["line_move"] == 0.0
     assert nyk["consensus_total"] == 215.5
     assert nyk["injury_flag"] == "NORMAL"
+    assert nyk["open_total"] == 212.5
+    assert nyk["line_move"] == 3.0

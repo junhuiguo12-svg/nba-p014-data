@@ -106,6 +106,7 @@ class ConsensusLine:
     source_url: str = ""
     kalshi_strikes: dict[float, float] = field(default_factory=dict)
     odds_source: str = "Kalshi"
+    close_spread_abs: float | None = None
 
 
 @dataclass
@@ -1140,6 +1141,7 @@ def run_morning_slate(
                         "is_b2b": is_b2b,
                         "odds_source": odds_source,
                         "kalshi_strikes_json": kalshi_strikes_json,
+                        "close_spread_abs": line.close_spread_abs if line is not None else None,
                         **pred,
                     },
                 )

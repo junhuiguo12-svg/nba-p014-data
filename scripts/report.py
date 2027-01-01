@@ -481,6 +481,17 @@ def generate_dashboard_png(
         ax_kpi.text(x0 + 0.65, 2.9, main_val, fontsize=9.2, fontweight="bold", color="#0f172a")
         ax_kpi.text(x0 + 0.65, 1.2, sub_val, fontsize=7.0, color="#334155")
 
+    from scripts.prob_pipeline import fetch_prob_predictions
+
+    tier_map: dict[str, str] = {}
+    move_map: dict[str, float | None] = {}
+    for pp in fetch_prob_predictions(db_path=db_path, date=date):
+        key = str(pp.get("matchup") or "")
+        if pp.get("confidence_tier"):
+            tier_map[key] = str(pp["confidence_tier"])
+        if pp.get("line_move") is not None:
+            move_map[key] = float(pp["line_move"])
+
     # Bottom panel: Matchup range vs Kalshi consensus & injury highlights
     ax = fig.add_subplot(gs[1])
     ax.set_facecolor("#ffffff")
@@ -499,7 +510,7 @@ def generate_dashboard_png(
                 vals.append(float(g["actual_total"]))
 
         min_x = (min(vals) - 10) if vals else 170.0
-        max_x = (max(vals) + 46) if vals else 290.0  # extra right room for annotations
+        max_x = (max(vals) + 52) if vals else 296.0  # extra right room for annotations
 
         for y, g in zip(y_positions, ordered):
             is_extreme = str(g.get("injury_flag", "NORMAL")) in EXTREME_INJURY_FLAGS
@@ -532,10 +543,15 @@ def generate_dashboard_png(
                 shadow_t = str(g.get("shadow_total") or "-").split(":")[0]
                 shadow_m = str(g.get("shadow_ml") or "-").split(":")[0]
                 inj_tag = " [EXTREME_OUT]" if is_extreme else ""
+                m_key = str(g.get("matchup") or "")
+                tier = tier_map.get(m_key, "")
+                tier_tag = f" [{tier}]" if tier else ""
+                mv = g.get("line_move") if g.get("line_move") is not None else move_map.get(m_key)
+                mv_tag = f" MV{float(mv):+.1f}" if mv is not None and abs(float(mv)) >= 1.5 else ""
                 src_label = str(g.get("odds_source") or "Kalshi")
                 note_txt = (
-                    f"{src_label} {cons:.1f} [{r_low:.0f}-{r_high:.0f}] | "
-                    f"O/U:{shadow_t} ML:{shadow_m}{inj_tag}"
+                    f"{src_label} {cons:.1f}{mv_tag} [{r_low:.0f}-{r_high:.0f}] | "
+                    f"O/U:{shadow_t} ML:{shadow_m}{tier_tag}{inj_tag}"
                 )
                 ax.text(
                     float(r_high) + 1.8,
@@ -543,7 +559,7 @@ def generate_dashboard_png(
                     note_txt,
                     va="center",
                     ha="left",
-                    fontsize=8.3,
+                    fontsize=8.0,
                     fontweight="bold" if is_extreme else "normal",
                     color="#991b1b" if is_extreme else "#1e293b",
                 )

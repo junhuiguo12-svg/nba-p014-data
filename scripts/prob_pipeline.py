@@ -43,16 +43,57 @@ _EXTRA_PROB_COLUMNS: tuple[tuple[str, str], ...] = (
     ("actual_total", "REAL"),
     ("formula_residual", "REAL"),
     ("formula_is_hit", "INTEGER"),
+    ("stat_center", "REAL"),
+    ("open_total", "REAL"),
+    ("line_move", "REAL"),
+    ("close_spread_abs", "REAL"),
+    ("confidence_tier", "TEXT"),
+    ("is_b2b", "INTEGER"),
 )
 
+NORMAL_MARKET_WEIGHT = 0.80
+EXTREME_MARKET_WEIGHT = 0.85
+SPREAD_B2B_HW_BOOST = 1.8
+BIG_LINE_MOVE_THRESHOLD = 3.0
 
-def pace10_half_width(pace10: float) -> float:
-    """Empirical 70% interval half-width by expected Pace10 tier (OOF-calibrated)."""
+
+def pace10_half_width(
+    pace10: float,
+    *,
+    is_b2b: bool = False,
+    close_spread_abs: float | None = None,
+) -> float:
+    """Empirical 70% interval half-width (OOF-calibrated at 80% market anchor).
+
+    Adds +1.8 pts when both |Spread| >= 8 and B2B hold (OOF q70: 18.18 -> 20.01).
+    """
     if pace10 < 99.0:
-        return 18.2
-    if pace10 <= 100.6:
-        return 19.5
-    return 20.2
+        hw = 17.8
+    elif pace10 <= 100.6:
+        hw = 18.6
+    else:
+        hw = 18.8
+    if is_b2b and close_spread_abs is not None and abs(float(close_spread_abs)) >= 8.0:
+        hw += SPREAD_B2B_HW_BOOST
+    return round(hw, 1)
+
+
+def compute_confidence_tier(
+    *,
+    injury_flag: str,
+    pace10: float,
+    is_b2b: bool = False,
+    close_spread_abs: float | None = None,
+    line_move: float | None = None,
+) -> str:
+    """Classify prediction stability tier from large-sample OOF volatility drivers."""
+    spread_b2b = bool(is_b2b and close_spread_abs is not None and abs(float(close_spread_abs)) >= 8.0)
+    if injury_flag == "EXTREME_CORE_OUT" or spread_b2b or pace10 > 100.6:
+        return "LOW"
+    big_move = line_move is not None and abs(float(line_move)) >= BIG_LINE_MOVE_THRESHOLD
+    if injury_flag == "NORMAL" and not is_b2b and pace10 <= 100.6 and not big_move:
+        return "HIGH"
+    return "MEDIUM"
 
 
 def _fit_recent_formula_coefs(
@@ -85,25 +126,28 @@ def compute_formula_range(
     mu: float | None = None,
     consensus_total: float | None = None,
     injury_flag: str = "NORMAL",
+    is_b2b: bool = False,
+    close_spread_abs: float | None = None,
     intercept: float = FORMULA_INTERCEPT,
     coef_pace10: float = FORMULA_COEF_PACE10,
     coef_rtg10: float = FORMULA_COEF_RTG10,
 ) -> tuple[float, float, float, float]:
     """Return (formula_center, formula_half_width, exp70_low, exp70_high).
 
-    - Raw 2-feature center: intercept + coef_pace * pace10 + coef_rtg * total_rtg10
-    - NORMAL (or when mu is provided): 50/50 blend with Ridge+LGB mu
-    - EXTREME_CORE_OUT with consensus_total: 70% anchored to market + 30% blended center
+    - Pure statistical blended center: 50% Ridge+LGB mu + 50% 2-feature formula
+    - NORMAL with consensus_total: 80% market anchor + 20% stat center (OOF MAE 14.707 -> 14.256)
+    - EXTREME_CORE_OUT with consensus_total: 85% market anchor + 15% stat center
     """
     raw_center = intercept + coef_pace10 * pace10 + coef_rtg10 * total_rtg10
     blended = (0.5 * float(mu) + 0.5 * raw_center) if mu is not None else raw_center
 
-    if injury_flag == "EXTREME_CORE_OUT" and consensus_total is not None:
-        center = 0.7 * float(consensus_total) + 0.3 * blended
+    if consensus_total is not None:
+        w_mkt = EXTREME_MARKET_WEIGHT if injury_flag == "EXTREME_CORE_OUT" else NORMAL_MARKET_WEIGHT
+        center = w_mkt * float(consensus_total) + (1.0 - w_mkt) * blended
     else:
         center = blended
 
-    hw = pace10_half_width(pace10)
+    hw = pace10_half_width(pace10, is_b2b=is_b2b, close_spread_abs=close_spread_abs)
     center_r = round(float(center), 1)
     hw_r = round(float(hw), 1)
     return center_r, hw_r, round(center_r - hw_r, 1), round(center_r + hw_r, 1)
@@ -114,30 +158,40 @@ def compute_diff_note(
     consensus_total: float | None,
     injury_flag: str,
     pace10: float,
+    *,
+    stat_center: float | None = None,
+    line_move: float | None = None,
+    is_b2b: bool = False,
+    close_spread_abs: float | None = None,
 ) -> str:
-    """Generate concise Chinese interpretation including center-point weighting basis."""
+    """Generate concise Chinese interpretation including market-anchor basis and volatility flags."""
     is_extreme = injury_flag == "EXTREME_CORE_OUT"
+    extras: list[str] = []
+    if line_move is not None and abs(float(line_move)) >= BIG_LINE_MOVE_THRESHOLD:
+        extras.append(f"大幅变盘{float(line_move):+.1f}")
+    if is_b2b and close_spread_abs is not None and abs(float(close_spread_abs)) >= 8.0:
+        extras.append("B2B+大让分放宽+1.8")
+    tail = f"｜{'、'.join(extras)}" if extras else ""
+
     if consensus_total is None:
         if is_extreme:
-            return "极端缺核但暂无市场盘口，暂按融合平滑中心显示"
-        return "健康盘融合平滑；暂无市场盘口，仅显示 Pace10 经验区间"
+            return f"极端缺核但暂无市场盘口，暂按融合平滑中心显示{tail}"
+        return f"健康盘融合平滑；暂无市场盘口，仅显示 Pace10 经验区间{tail}"
 
-    basis = "极端缺核已按70%权重锚定盘口" if is_extreme else "健康盘融合平滑"
-    diff = formula_center - float(consensus_total)
+    basis = "极端缺核已按85%权重锚定盘口" if is_extreme else "健康盘已按80%权重锚定盘口"
+    compare_val = float(stat_center) if stat_center is not None else float(formula_center)
+    diff = compare_val - float(consensus_total)
     abs_diff = abs(diff)
     if abs_diff <= 1.5:
-        if is_extreme:
-            return f"{basis}，与盘口基本吻合"
-        return f"{basis}，与盘口基本吻合"
+        return f"{basis}，纯统计与盘口基本吻合{tail}"
     if diff > 0:
         if is_extreme:
-            return f"{basis}，中心仍高于盘口 +{diff:.1f}"
+            return f"{basis}，纯统计高于盘口 +{diff:.1f}{tail}"
         pace_tag = "偏高节奏" if pace10 >= 99.5 else "偏高总分"
-        return f"{basis}，高于盘口 +{diff:.1f}（{pace_tag}）"
-    # diff < 0
+        return f"{basis}，纯统计高于盘口 +{diff:.1f}（{pace_tag}）{tail}"
     if is_extreme:
-        return f"{basis}，中心低于盘口 {diff:.1f}，需防低分"
-    return f"{basis}，低于盘口 {diff:.1f}（偏慢节奏）"
+        return f"{basis}，纯统计低于盘口 {diff:.1f}，需防低分{tail}"
+    return f"{basis}，纯统计低于盘口 {diff:.1f}（偏慢节奏）{tail}"
 
 
 def _ensure_prob_table(conn: sqlite3.Connection) -> None:
@@ -359,25 +413,55 @@ def score_slate_probabilities(
                 raw_adj = float(r_pipe.predict(target_feat[r_cols].astype(float))[0])
                 market_resid_adj = round(max(-4.0, min(4.0, raw_adj)), 2)
 
-            pace10 = round(float(target_feat["expected_pace_10"].iloc[0]), 1)
+            pace10_raw = float(target_feat["expected_pace_10"].iloc[0])
+            pace10 = round(pace10_raw, 1)
             total_rtg10 = float(target_feat["expected_total_rtg_10"].iloc[0])
             injury_flag = str(g.get("injury_flag") or "NORMAL")
             cons_val = float(cons) if cons is not None else None
+            is_b2b = bool(int(g.get("is_b2b") or 0))
+            raw_spread = g.get("close_spread_abs")
+            close_spread_abs = abs(float(raw_spread)) if raw_spread is not None else None
+            raw_open = g.get("open_total")
+            open_total = float(raw_open) if raw_open is not None else cons_val
+            raw_move = g.get("line_move")
+            if raw_move is not None:
+                line_move = round(float(raw_move), 2)
+            elif cons_val is not None and open_total is not None:
+                line_move = round(cons_val - open_total, 2)
+            else:
+                line_move = None
+
+            raw_2f_center = dyn_intercept + dyn_coef_pace * pace10_raw + dyn_coef_rtg * total_rtg10
+            stat_center = round(0.5 * mu + 0.5 * raw_2f_center, 1)
+
             formula_center, formula_half_width, exp70_low, exp70_high = compute_formula_range(
-                pace10=float(target_feat["expected_pace_10"].iloc[0]),
+                pace10=pace10_raw,
                 total_rtg10=total_rtg10,
                 mu=mu,
                 consensus_total=cons_val,
                 injury_flag=injury_flag,
+                is_b2b=is_b2b,
+                close_spread_abs=close_spread_abs,
                 intercept=dyn_intercept,
                 coef_pace10=dyn_coef_pace,
                 coef_rtg10=dyn_coef_rtg,
+            )
+            confidence_tier = compute_confidence_tier(
+                injury_flag=injury_flag,
+                pace10=pace10_raw,
+                is_b2b=is_b2b,
+                close_spread_abs=close_spread_abs,
+                line_move=line_move,
             )
             diff_note = compute_diff_note(
                 formula_center=formula_center,
                 consensus_total=cons_val,
                 injury_flag=injury_flag,
                 pace10=pace10,
+                stat_center=stat_center,
+                line_move=line_move,
+                is_b2b=is_b2b,
+                close_spread_abs=close_spread_abs,
             )
 
             rec = {
@@ -400,14 +484,20 @@ def score_slate_probabilities(
                 "best_p_market": float(best_sig.p_market) if best_sig.p_market is not None else None,
                 "best_edge": float(best_sig.edge) if best_sig.edge is not None else None,
                 "best_frac_kelly": float(best_sig.fractional_kelly),
-                "consensus_total": float(cons) if cons is not None else None,
+                "consensus_total": cons_val,
+                "open_total": open_total,
+                "line_move": line_move,
+                "close_spread_abs": close_spread_abs,
+                "is_b2b": int(is_b2b),
                 "recommendation": best_sig.recommendation,
                 "pace10": pace10,
+                "stat_center": stat_center,
                 "formula_center": formula_center,
                 "formula_half_width": formula_half_width,
                 "exp70_low": exp70_low,
                 "exp70_high": exp70_high,
                 "injury_flag": injury_flag,
+                "confidence_tier": confidence_tier,
                 "diff_note": diff_note,
                 "market_resid_adj": market_resid_adj,
                 "market_prob_source": market_prob_source,
@@ -422,8 +512,9 @@ def score_slate_probabilities(
                     best_bucket, best_p_model, best_p_market, best_edge, best_frac_kelly,
                     consensus_total, recommendation,
                     pace10, formula_center, formula_half_width, exp70_low, exp70_high,
-                    injury_flag, diff_note
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    injury_flag, diff_note,
+                    stat_center, open_total, line_move, close_spread_abs, confidence_tier, is_b2b
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(game_id) DO UPDATE SET
                     date=excluded.date, matchup=excluded.matchup,
                     mu_ridge=excluded.mu_ridge, mu_lgb=excluded.mu_lgb,
@@ -441,7 +532,13 @@ def score_slate_probabilities(
                     exp70_low=excluded.exp70_low,
                     exp70_high=excluded.exp70_high,
                     injury_flag=excluded.injury_flag,
-                    diff_note=excluded.diff_note
+                    diff_note=excluded.diff_note,
+                    stat_center=excluded.stat_center,
+                    open_total=excluded.open_total,
+                    line_move=excluded.line_move,
+                    close_spread_abs=excluded.close_spread_abs,
+                    confidence_tier=excluded.confidence_tier,
+                    is_b2b=excluded.is_b2b
                 """,
                 (
                     rec["game_id"], rec["date"], rec["matchup"],
@@ -454,6 +551,8 @@ def score_slate_probabilities(
                     rec["pace10"], rec["formula_center"], rec["formula_half_width"],
                     rec["exp70_low"], rec["exp70_high"],
                     rec["injury_flag"], rec["diff_note"],
+                    rec["stat_center"], rec["open_total"], rec["line_move"],
+                    rec["close_spread_abs"], rec["confidence_tier"], rec["is_b2b"],
                 ),
             )
         conn.commit()

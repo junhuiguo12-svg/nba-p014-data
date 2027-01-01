@@ -38,6 +38,9 @@ ADAPTIVE_COLUMNS = [
     ("is_b2b", "INTEGER NOT NULL DEFAULT 0"),
     ("odds_source", "TEXT NOT NULL DEFAULT ''"),
     ("kalshi_strikes_json", "TEXT NOT NULL DEFAULT ''"),
+    ("open_total", "REAL"),
+    ("line_move", "REAL"),
+    ("close_spread_abs", "REAL"),
 ]
 
 SCHEMA_SQL = """
@@ -68,6 +71,9 @@ CREATE TABLE IF NOT EXISTS games (
     is_b2b INTEGER NOT NULL DEFAULT 0,
     odds_source TEXT NOT NULL DEFAULT '',
     kalshi_strikes_json TEXT NOT NULL DEFAULT '',
+    open_total REAL,
+    line_move REAL,
+    close_spread_abs REAL,
     UNIQUE(date, matchup)
 );
 
@@ -316,6 +322,18 @@ def upsert_game(conn: sqlite3.Connection, record: dict[str, Any]) -> None:
             if pred_is_hit is None and pred_low is not None and pred_high is not None:
                 pred_is_hit = int(float(pred_low) <= actual_total <= float(pred_high))
 
+    raw_open = record.get("open_total")
+    open_total = float(raw_open) if raw_open is not None else consensus
+    raw_move = record.get("line_move")
+    if raw_move is not None:
+        line_move: float | None = round(float(raw_move), 2)
+    elif consensus is not None and open_total is not None:
+        line_move = round(consensus - open_total, 2)
+    else:
+        line_move = None
+    raw_spread = record.get("close_spread_abs")
+    close_spread_abs = abs(float(raw_spread)) if raw_spread is not None else None
+
     all_cols = COLUMNS + [c[0] for c in ADAPTIVE_COLUMNS]
     values = (
         record["date"],
@@ -343,6 +361,9 @@ def upsert_game(conn: sqlite3.Connection, record: dict[str, Any]) -> None:
         int(record.get("is_b2b", 0)),
         str(record.get("odds_source", "") or ""),
         str(record.get("kalshi_strikes_json", "") or ""),
+        open_total,
+        line_move,
+        close_spread_abs,
     )
 
     conn.execute(
@@ -372,7 +393,15 @@ def upsert_game(conn: sqlite3.Connection, record: dict[str, Any]) -> None:
             pred_is_hit=COALESCE(excluded.pred_is_hit, games.pred_is_hit),
             is_b2b=MAX(games.is_b2b, excluded.is_b2b),
             odds_source=CASE WHEN excluded.odds_source != '' THEN excluded.odds_source ELSE games.odds_source END,
-            kalshi_strikes_json=CASE WHEN excluded.kalshi_strikes_json != '' THEN excluded.kalshi_strikes_json ELSE games.kalshi_strikes_json END
+            kalshi_strikes_json=CASE WHEN excluded.kalshi_strikes_json != '' THEN excluded.kalshi_strikes_json ELSE games.kalshi_strikes_json END,
+            open_total=COALESCE(games.open_total, excluded.open_total),
+            line_move=CASE
+                WHEN COALESCE(excluded.consensus_total, games.consensus_total) IS NOT NULL
+                     AND COALESCE(games.open_total, excluded.open_total) IS NOT NULL
+                THEN ROUND(COALESCE(excluded.consensus_total, games.consensus_total) - COALESCE(games.open_total, excluded.open_total), 2)
+                ELSE COALESCE(excluded.line_move, games.line_move)
+            END,
+            close_spread_abs=COALESCE(excluded.close_spread_abs, games.close_spread_abs)
         """,
         values,
     )
