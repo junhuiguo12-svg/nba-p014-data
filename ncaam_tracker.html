@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NCAA Men's Basketball 大小分追踪看板</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .chip-btn.active {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+      font-weight: 600;
+    }
+    select:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-3 sm:p-6">
+  <div class="max-w-5xl mx-auto space-y-4 min-w-0">
+    <!-- Header -->
+    <header class="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[var(--border)]">
+      <div>
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-lg sm:text-2xl font-bold tracking-tight">NCAA 男子篮球大小分追踪看板</h1>
+          <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">纯统计学习模式</span>
+        </div>
+        <p id="meta-line" class="text-xs text-[var(--muted-foreground)] mt-1 tabular-nums"></p>
+      </div>
+      <div class="flex items-center gap-2 text-xs">
+        <a href="https://raw.githubusercontent.com/junhuiguo12-svg/nba-p014-data/main/ncaam_dashboard.png" target="_blank" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:opacity-80">查看总览图 PNG</a>
+        <button id="refresh-btn" type="button" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:opacity-80">刷新数据</button>
+      </div>
+    </header>
+
+    <!-- KPI Strip -->
+    <div id="kpi-strip" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5"></div>
+
+    <!-- Filter pills + Grouped Dropdown -->
+    <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <label for="game-select" class="text-xs sm:text-sm font-semibold">选择赛事（按组别下拉切换）</label>
+        <div class="flex flex-wrap gap-1.5 text-xs">
+          <button type="button" class="chip-btn active px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)]" data-group="ALL">全部</button>
+          <button type="button" class="chip-btn px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)]" data-group="AP_TOP_25">AP Top 25</button>
+          <button type="button" class="chip-btn px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)]" data-group="NCAA_D1">NCAA Division 1</button>
+        </div>
+      </div>
+      <select id="game-select" class="w-full px-3 py-2.5 text-sm rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] font-medium"></select>
+      <p class="text-[11px] text-[var(--muted-foreground)]">
+        注：排名取自 ESPN 当前 <code>curatedRank</code>（1–25 归入 <strong>AP Top 25</strong>，其余归入 <strong>NCAA Division 1</strong>）。无 Torvik 评分或非 D1 对手场次也会诚实列出并标注。
+      </p>
+    </div>
+
+    <!-- Selected Game Detail Card -->
+    <div id="detail-card" class="p-4 sm:p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4"></div>
+
+    <!-- Full Slate Table -->
+    <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold">当日赛程列表</h2>
+        <span id="table-count" class="text-xs text-[var(--muted-foreground)] tabular-nums"></span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs sm:text-sm text-left border-collapse">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)] text-xs">
+              <th class="py-2 pr-3">开球</th>
+              <th class="py-2 pr-3">组别</th>
+              <th class="py-2 pr-3">对阵</th>
+              <th class="py-2 pr-3">DK 盘口</th>
+              <th class="py-2 pr-3">Torvik</th>
+              <th class="py-2 pr-3">差值</th>
+              <th class="py-2 pr-3">80/20 锚定 70% 区间</th>
+              <th class="py-2 pr-3">节奏</th>
+              <th class="py-2">稳定度</th>
+            </tr>
+          </thead>
+          <tbody id="slate-tbody" class="tabular-nums"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const RAW_URL = "https://raw.githubusercontent.com/junhuiguo12-svg/nba-p014-data/main/ncaam_totals_latest.json";
+    const FALLBACK_DATA = {"stats_only_mode": true, "date_cst": "2027-01-01", "generated_at_cst": "2027-01-01 11:44 CST", "rating_date_max": "2026-12-31 00:00:00", "oof_validation": {"total_games_train": 13648, "oof_games_stat": 11370, "stat_mae": 13.559, "stat_rmse": 17.116, "stat_q70_hw": 17.42, "market_sample_2027": 2068, "close_mae": 13.057, "close_rmse": 16.601, "close_q70_hw": 16.5, "blend_80_20_mae": 13.069, "blend_80_20_rmse": 16.613, "blend_80_20_q70_hw": 16.98, "tempo_tiers_2027": {"slow (<66.5)": {"n": 211, "mae_close": 12.85, "q70_close": 16.5}, "mid (66.5-70.5)": {"n": 1368, "mae_close": 13.09, "q70_close": 17.5}, "fast (>70.5)": {"n": 489, "mae_close": 13.06, "q70_close": 16.5}}}, "slate_total_espn": 13, "slate_matched_torvik": 12, "ap_top25_count": 1, "d1_other_count": 12, "predictions": [{"matchup": "CAN @ MRST", "display_matchup": "CAN @ MRST", "away_team": "Canisius", "home_team": "Marist", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2099.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2368.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 130.5, "spread_details": "MRST -13.5", "odds_provider": "DraftKings", "exp_tempo": 67.6, "stat_center": 139.6, "diff_vs_mkt": 9.1, "anchored_center": 132.3, "half_width_70": 17.0, "exp70_low": 115.3, "exp70_high": 149.3, "tier": "MEDIUM"}, {"matchup": "GWEB @ WIN", "display_matchup": "GWEB @ WIN", "away_team": "Gardner Webb", "home_team": "Winthrop", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2241.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2737.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 154.5, "spread_details": "WIN -5.5", "odds_provider": "DraftKings", "exp_tempo": 70.1, "stat_center": 159.3, "diff_vs_mkt": 4.8, "anchored_center": 155.5, "half_width_70": 17.0, "exp70_low": 138.5, "exp70_high": 172.5, "tier": "MEDIUM"}, {"matchup": "MRMK @ MAN", "display_matchup": "MRMK @ MAN", "away_team": "Merrimack", "home_team": "Manhattan", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2771.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2363.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 133.5, "spread_details": "MRMK -4.5", "odds_provider": "DraftKings", "exp_tempo": 65.4, "stat_center": 137.8, "diff_vs_mkt": 4.3, "anchored_center": 134.4, "half_width_70": 17.0, "exp70_low": 117.4, "exp70_high": 151.4, "tier": "HIGH"}, {"matchup": "NIA @ SHU", "display_matchup": "NIA @ SHU", "away_team": "Niagara", "home_team": "Sacred Heart", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/315.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2529.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 155.5, "spread_details": "SHU -5.5", "odds_provider": "DraftKings", "exp_tempo": 69.7, "stat_center": 158.4, "diff_vs_mkt": 2.9, "anchored_center": 156.1, "half_width_70": 17.0, "exp70_low": 139.1, "exp70_high": 173.1, "tier": "MEDIUM"}, {"matchup": "SPU @ QUIN", "display_matchup": "SPU @ QUIN", "away_team": "Saint Peter's", "home_team": "Quinnipiac", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2612.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2514.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 130.5, "spread_details": "QUIN -3.5", "odds_provider": "DraftKings", "exp_tempo": 65.8, "stat_center": 134.3, "diff_vs_mkt": 3.8, "anchored_center": 131.3, "half_width_70": 17.0, "exp70_low": 114.3, "exp70_high": 148.3, "tier": "HIGH"}, {"matchup": "UNCA @ UPST", "display_matchup": "UNCA @ UPST", "away_team": "UNC Asheville", "home_team": "USC Upstate", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2427.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2908.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 13:00 CST", "market_total": 143.5, "spread_details": "UNCA -1.5", "odds_provider": "DraftKings", "exp_tempo": 68.3, "stat_center": 144.0, "diff_vs_mkt": 0.5, "anchored_center": 143.6, "half_width_70": 17.0, "exp70_low": 126.6, "exp70_high": 160.6, "tier": "HIGH"}, {"matchup": "IONA @ SIE", "display_matchup": "IONA @ SIE", "away_team": "Iona", "home_team": "Siena", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/314.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2561.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 14:00 CST", "market_total": 165.5, "spread_details": "SIE -7.5", "odds_provider": "DraftKings", "exp_tempo": 71.9, "stat_center": 161.1, "diff_vs_mkt": -4.4, "anchored_center": 164.6, "half_width_70": 17.0, "exp70_low": 147.6, "exp70_high": 181.6, "tier": "LOW"}, {"matchup": "DRKE @ MUR", "display_matchup": "DRKE @ MUR", "away_team": "Drake", "home_team": "Murray St.", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2181.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/93.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 15:00 CST", "market_total": 155.5, "spread_details": "MUR -15.5", "odds_provider": "DraftKings", "exp_tempo": 70.0, "stat_center": 156.2, "diff_vs_mkt": 0.7, "anchored_center": 155.6, "half_width_70": 17.0, "exp70_low": 138.6, "exp70_high": 172.6, "tier": "LOW"}, {"matchup": "PRES @ RAD", "display_matchup": "PRES @ RAD", "away_team": "Presbyterian", "home_team": "Radford", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2506.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2515.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 15:00 CST", "market_total": 139.5, "spread_details": "RAD -1.5", "odds_provider": "DraftKings", "exp_tempo": 67.8, "stat_center": 145.7, "diff_vs_mkt": 6.2, "anchored_center": 140.7, "half_width_70": 17.0, "exp70_low": 123.7, "exp70_high": 157.7, "tier": "HIGH"}, {"matchup": "CHSO @ LONG", "display_matchup": "CHSO @ LONG", "away_team": "Charleston Southern", "home_team": "Longwood", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2127.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2344.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 16:00 CST", "market_total": 162.5, "spread_details": "LONG -4.5", "odds_provider": "DraftKings", "exp_tempo": 70.9, "stat_center": 159.7, "diff_vs_mkt": -2.8, "anchored_center": 161.9, "half_width_70": 17.0, "exp70_low": 144.9, "exp70_high": 178.9, "tier": "LOW"}, {"matchup": "UIC @ BEL", "display_matchup": "UIC @ BEL", "away_team": "Illinois Chicago", "home_team": "Belmont", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/82.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2057.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 16:00 CST", "market_total": 135.5, "spread_details": "UIC -1.5", "odds_provider": "DraftKings", "exp_tempo": 66.2, "stat_center": 139.3, "diff_vs_mkt": 3.8, "anchored_center": 136.3, "half_width_70": 17.0, "exp70_low": 119.3, "exp70_high": 153.3, "tier": "HIGH"}, {"matchup": "FAIR @ RID", "display_matchup": "FAIR @ RID", "away_team": "Fairfield", "home_team": "Rider", "away_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2217.png", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2520.png", "away_rank": null, "home_rank": null, "is_top25": false, "division_group": "NCAA_D1", "tipoff_cst": "2027-01-01 18:00 CST", "market_total": 138.5, "spread_details": "FAIR -9.5", "odds_provider": "DraftKings", "exp_tempo": 67.6, "stat_center": 143.2, "diff_vs_mkt": 4.7, "anchored_center": 139.4, "half_width_70": 17.0, "exp70_low": 122.4, "exp70_high": 156.4, "tier": "HIGH"}], "unmatched_games": [{"matchup": "WUUT @ USU", "display_matchup": "WUUT @ #17 USU", "away_name": "Westminster (UT) Griffins", "home_name": "Utah State Aggies", "away_logo": "", "home_logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/328.png", "away_rank": null, "home_rank": 17, "is_top25": true, "division_group": "AP_TOP_25", "tipoff_cst": "2027-01-01 15:00 CST", "market_total": null, "spread_details": "", "odds_provider": "", "note": "非 D1 对手或暂无 Torvik 评分 / 盘口"}]};
+
+    let stateData = FALLBACK_DATA;
+    let groupFilter = "ALL";
+    let selectedKey = "";
+
+    function allGames() {
+      const matched = (stateData.predictions || []).map(g => ({ ...g, matched: true, key: g.matchup + "|" + g.tipoff_cst }));
+      const unmatched = (stateData.unmatched_games || []).map(g => ({ ...g, matched: false, key: g.matchup + "|" + g.tipoff_cst }));
+      return [...matched, ...unmatched].sort((a, b) => (a.tipoff_cst || "").localeCompare(b.tipoff_cst || "") || (a.matchup || "").localeCompare(b.matchup || ""));
+    }
+
+    function filteredGames() {
+      const list = allGames();
+      if (groupFilter === "ALL") return list;
+      return list.filter(g => g.division_group === groupFilter);
+    }
+
+    function tierBadge(tier) {
+      if (!tier) return `<span class="px-2 py-0.5 text-xs rounded-full border border-[var(--border)] text-[var(--muted-foreground)]">无盘口</span>`;
+      const cls = tier === "HIGH"
+        ? "border-[var(--success)] text-[var(--success)]"
+        : (tier === "LOW" ? "border-[var(--error)] text-[var(--error)]" : "border-[var(--warning)] text-[var(--warning)]");
+      return `<span class="px-2 py-0.5 text-xs font-semibold rounded-full border ${cls}">${tier}</span>`;
+    }
+
+    function groupBadge(grp) {
+      return grp === "AP_TOP_25"
+        ? `<span class="px-2 py-0.5 text-[11px] font-semibold rounded-full border border-[var(--warning)] text-[var(--warning)]">AP Top 25</span>`
+        : `<span class="px-2 py-0.5 text-[11px] rounded-full border border-[var(--border)] text-[var(--muted-foreground)]">D1</span>`;
+    }
+
+    function renderMetaAndKpis() {
+      const oof = stateData.oof_validation || {};
+      document.getElementById("meta-line").textContent =
+        `赛程日期：${stateData.date_cst} CST · Torvik 评分截止：${String(stateData.rating_date_max || "").slice(0, 10)} · 更新：${stateData.generated_at_cst}`;
+
+      const apCount = allGames().filter(g => g.division_group === "AP_TOP_25").length;
+      const d1Count = allGames().filter(g => g.division_group === "NCAA_D1").length;
+      const cards = [
+        ["AP Top 25 场次", `${apCount} 场`, "ESPN curatedRank #1–25"],
+        ["NCAA Division 1", `${d1Count} 场`, `已匹配 Torvik ${(stateData.predictions || []).length} 场`],
+        ["2027 收盘 MAE", `${Number(oof.close_mae || 0).toFixed(3)}`, `q70 ±${Number(oof.close_q70_hw || 0).toFixed(1)} (n=${oof.market_sample_2027 || 0})`],
+        ["80/20 融合 MAE", `${Number(oof.blend_80_20_mae || 0).toFixed(3)}`, `纯统计 MAE ${Number(oof.stat_mae || 0).toFixed(3)}`]
+      ];
+      document.getElementById("kpi-strip").innerHTML = cards.map(([lbl, val, sub]) => `
+        <div class="p-3 rounded-xl bg-[var(--card)] border border-[var(--border)]">
+          <div class="text-[11px] text-[var(--muted-foreground)]">${lbl}</div>
+          <div class="text-lg sm:text-xl font-bold tabular-nums mt-0.5">${val}</div>
+          <div class="text-[11px] text-[var(--muted-foreground)] mt-0.5 tabular-nums">${sub}</div>
+        </div>
+      `).join("");
+    }
+
+    function renderDropdown() {
+      const list = filteredGames();
+      const sel = document.getElementById("game-select");
+      const top25 = list.filter(g => g.division_group === "AP_TOP_25");
+      const d1 = list.filter(g => g.division_group !== "AP_TOP_25");
+
+      const makeOpt = g => {
+        const tm = (g.tipoff_cst || "").replace(`${stateData.date_cst} `, "").replace(" CST", "");
+        const tail = g.matched && g.market_total !== null
+          ? ` · DK ${g.market_total.toFixed(1)} · ${g.tier}`
+          : ` · 暂无盘口/评分`;
+        return `<option value="${g.key}">${tm} | ${g.display_matchup}${tail}</option>`;
+      };
+
+      let html = "";
+      if (top25.length > 0 && (groupFilter === "ALL" || groupFilter === "AP_TOP_25")) {
+        html += `<optgroup label="AP Top 25 (${top25.length})">` + top25.map(makeOpt).join("") + `</optgroup>`;
+      }
+      if (d1.length > 0 && (groupFilter === "ALL" || groupFilter === "NCAA_D1")) {
+        html += `<optgroup label="NCAA Division 1 (${d1.length})">` + d1.map(makeOpt).join("") + `</optgroup>`;
+      }
+      if (!html) {
+        html = `<option value="">当前组别暂无比赛</option>`;
+      }
+      sel.innerHTML = html;
+
+      if (!list.some(g => g.key === selectedKey)) {
+        selectedKey = list.length ? list[0].key : "";
+      }
+      if (selectedKey) sel.value = selectedKey;
+    }
+
+    function logoImg(url, fallback) {
+      if (url) {
+        return `<img src="${url}" alt="${fallback}" class="w-10 h-10 object-contain rounded-md bg-white/90 p-0.5" onerror="this.style.display='none'" />`;
+      }
+      return `<div class="w-10 h-10 rounded-md bg-[var(--secondary)] flex items-center justify-center text-xs font-bold">${fallback.slice(0, 4)}</div>`;
+    }
+
+    function renderDetail() {
+      const g = allGames().find(x => x.key === selectedKey);
+      const box = document.getElementById("detail-card");
+      if (!g) {
+        box.innerHTML = `<div class="text-sm text-[var(--muted-foreground)]">请选择一场比赛查看详情。</div>`;
+        return;
+      }
+      const awayLbl = g.away_rank ? `#${g.away_rank} ${g.away_team || g.away_name}` : (g.away_team || g.away_name);
+      const homeLbl = g.home_rank ? `#${g.home_rank} ${g.home_team || g.home_name}` : (g.home_team || g.home_name);
+
+      if (!g.matched) {
+        box.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              ${logoImg(g.away_logo, awayLbl)}
+              <div>
+                <div class="font-bold text-base">${awayLbl} @ ${homeLbl}</div>
+                <div class="text-xs text-[var(--muted-foreground)]">${g.tipoff_cst}</div>
+              </div>
+              ${logoImg(g.home_logo, homeLbl)}
+            </div>
+            <div class="flex gap-2 items-center">${groupBadge(g.division_group)} ${tierBadge("")}</div>
+          </div>
+          <div class="p-3 rounded-lg bg-[var(--secondary)] text-xs text-[var(--muted-foreground)]">
+            ${g.note || "暂无 Torvik 评分或市场盘口，仅作赛程展示。"}
+          </div>`;
+        return;
+      }
+
+      const lo = g.exp70_low, hi = g.exp70_high, mkt = g.market_total, stat = g.stat_center, anc = g.anchored_center;
+      const minV = Math.min(lo, stat, mkt ?? lo) - 5;
+      const maxV = Math.max(hi, stat, mkt ?? hi) + 5;
+      const pct = v => ((v - minV) / (maxV - minV) * 100).toFixed(2);
+      const diffTxt = g.diff_vs_mkt !== null ? `${g.diff_vs_mkt >= 0 ? "+" : ""}${g.diff_vs_mkt.toFixed(1)}` : "-";
+      const mktTxt = mkt !== null ? `${mkt.toFixed(1)}` : "暂无";
+
+      box.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            ${logoImg(g.away_logo, awayLbl)}
+            <div class="min-w-0">
+              <div class="font-bold text-base sm:text-lg truncate">${awayLbl} @ ${homeLbl}</div>
+              <div class="text-xs text-[var(--muted-foreground)] tabular-nums">${g.tipoff_cst} · 让分 ${g.spread_details || "-"} · ${g.odds_provider || "ESPN"}</div>
+            </div>
+            ${logoImg(g.home_logo, homeLbl)}
+          </div>
+          <div class="flex gap-2 items-center">${groupBadge(g.division_group)} ${tierBadge(g.tier)}</div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+          <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="text-[11px] text-[var(--muted-foreground)]">DraftKings 盘口</div>
+            <div class="text-xl font-bold tabular-nums mt-0.5">${mktTxt}</div>
+          </div>
+          <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="text-[11px] text-[var(--muted-foreground)]">Torvik 纯统计</div>
+            <div class="text-xl font-bold tabular-nums mt-0.5">${stat.toFixed(1)}</div>
+            <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">差值 ${diffTxt}</div>
+          </div>
+          <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--primary)]">
+            <div class="text-[11px] text-[var(--foreground)] font-medium">80/20 锚定 70% 区间</div>
+            <div class="text-lg font-bold tabular-nums mt-0.5">${anc.toFixed(1)} ±${g.half_width_70.toFixed(1)}</div>
+            <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">[${lo.toFixed(1)}, ${hi.toFixed(1)}]</div>
+          </div>
+          <div class="p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="text-[11px] text-[var(--muted-foreground)]">预期回合节奏</div>
+            <div class="text-xl font-bold tabular-nums mt-0.5">${g.exp_tempo.toFixed(1)}</div>
+            <div class="text-[11px] text-[var(--muted-foreground)]">40分钟制</div>
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="relative h-6 rounded-full bg-[var(--secondary)] border border-[var(--border)] overflow-hidden">
+            <div class="absolute top-0 bottom-0 opacity-35" style="left:${pct(lo)}%; width:${(pct(hi) - pct(lo)).toFixed(2)}%; background:var(--chart-1);"></div>
+            ${mkt !== null ? `<div title="DraftKings ${mkt}" class="absolute top-0.5 bottom-0.5 w-1 rounded" style="left:${pct(mkt)}%; background:var(--primary);"></div>` : ""}
+            <div title="Torvik ${stat}" class="absolute top-1 bottom-1 w-2.5 h-2.5 my-auto -ml-1.5 rounded-full border-2 border-[var(--foreground)] bg-[var(--card)]" style="left:${pct(stat)}%;"></div>
+          </div>
+          <div class="flex justify-between text-[11px] text-[var(--muted-foreground)] tabular-nums">
+            <span>下限 ${lo.toFixed(1)}</span>
+            <span>竖线 = DraftKings · 圆点 = Torvik</span>
+            <span>上限 ${hi.toFixed(1)}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTable() {
+      const list = filteredGames();
+      document.getElementById("table-count").textContent = `共 ${list.length} 场`;
+      document.getElementById("slate-tbody").innerHTML = list.map(g => {
+        const tm = (g.tipoff_cst || "").replace(`${stateData.date_cst} `, "").replace(" CST", "");
+        const activeCls = g.key === selectedKey ? "bg-[var(--accent)]" : "";
+        if (!g.matched) {
+          return `
+            <tr class="border-b border-[var(--border)] cursor-pointer hover:bg-[var(--accent)] ${activeCls}" data-key="${g.key}">
+              <td class="py-2 pr-3 whitespace-nowrap">${tm}</td>
+              <td class="py-2 pr-3 whitespace-nowrap">${groupBadge(g.division_group)}</td>
+              <td class="py-2 pr-3 font-semibold whitespace-nowrap">${g.display_matchup}</td>
+              <td class="py-2 pr-3 text-[var(--muted-foreground)]" colspan="5">${g.note || "暂无盘口/评分"}</td>
+              <td class="py-2 whitespace-nowrap">${tierBadge("")}</td>
+            </tr>`;
+        }
+        const diffStr = g.diff_vs_mkt !== null ? `${g.diff_vs_mkt >= 0 ? "+" : ""}${g.diff_vs_mkt.toFixed(1)}` : "-";
+        return `
+          <tr class="border-b border-[var(--border)] last:border-b-0 cursor-pointer hover:bg-[var(--accent)] ${activeCls}" data-key="${g.key}">
+            <td class="py-2 pr-3 whitespace-nowrap">${tm}</td>
+            <td class="py-2 pr-3 whitespace-nowrap">${groupBadge(g.division_group)}</td>
+            <td class="py-2 pr-3 font-semibold whitespace-nowrap">${g.display_matchup}</td>
+            <td class="py-2 pr-3 whitespace-nowrap">${g.market_total !== null ? g.market_total.toFixed(1) : "-"}</td>
+            <td class="py-2 pr-3 whitespace-nowrap">${g.stat_center.toFixed(1)}</td>
+            <td class="py-2 pr-3 whitespace-nowrap">${diffStr}</td>
+            <td class="py-2 pr-3 whitespace-nowrap font-mono">${g.anchored_center.toFixed(1)} [${g.exp70_low.toFixed(1)}, ${g.exp70_high.toFixed(1)}]</td>
+            <td class="py-2 pr-3 whitespace-nowrap">${g.exp_tempo.toFixed(1)}</td>
+            <td class="py-2 whitespace-nowrap">${tierBadge(g.tier)}</td>
+          </tr>`;
+      }).join("");
+
+      document.querySelectorAll("#slate-tbody tr[data-key]").forEach(tr => {
+        tr.addEventListener("click", () => {
+          selectedKey = tr.dataset.key;
+          document.getElementById("game-select").value = selectedKey;
+          renderDetail();
+          renderTable();
+        });
+      });
+    }
+
+    function renderAll() {
+      renderMetaAndKpis();
+      renderDropdown();
+      renderDetail();
+      renderTable();
+    }
+
+    document.getElementById("game-select").addEventListener("change", e => {
+      selectedKey = e.target.value;
+      renderDetail();
+      renderTable();
+    });
+
+    document.querySelectorAll("[data-group]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-group]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        groupFilter = btn.dataset.group;
+        renderDropdown();
+        renderDetail();
+        renderTable();
+      });
+    });
+
+    document.getElementById("refresh-btn").addEventListener("click", async () => {
+      const btn = document.getElementById("refresh-btn");
+      btn.textContent = "加载中...";
+      try {
+        const r = await fetch(RAW_URL + "?t=" + Date.now());
+        if (r.ok) {
+          stateData = await r.json();
+          renderAll();
+        }
+      } catch (e) {}
+      btn.textContent = "刷新数据";
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

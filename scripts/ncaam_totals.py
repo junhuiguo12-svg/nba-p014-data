@@ -75,6 +75,11 @@ def _fetch_espn_ncaam_slate(date_cst: str) -> list[dict[str, Any]]:
 
         conf_comp = bool(c.get("conferenceCompetition"))
         neutral = bool(c.get("neutralSite"))
+        away_rk_raw = (away.get("curatedRank") or {}).get("current")
+        home_rk_raw = (home.get("curatedRank") or {}).get("current")
+        away_rank = int(away_rk_raw) if isinstance(away_rk_raw, (int, float)) and 1 <= int(away_rk_raw) <= 25 else None
+        home_rank = int(home_rk_raw) if isinstance(home_rk_raw, (int, float)) and 1 <= int(home_rk_raw) <= 25 else None
+        is_top25 = (away_rank is not None) or (home_rank is not None)
         games.append(
             {
                 "event_id": str(ev.get("id") or ""),
@@ -85,6 +90,12 @@ def _fetch_espn_ncaam_slate(date_cst: str) -> list[dict[str, Any]]:
                 "home_name": str(home["team"].get("displayName") or home["team"].get("location") or ""),
                 "away_loc": str(away["team"].get("location") or ""),
                 "home_loc": str(home["team"].get("location") or ""),
+                "away_logo": str(away["team"].get("logo") or ""),
+                "home_logo": str(home["team"].get("logo") or ""),
+                "away_rank": away_rank,
+                "home_rank": home_rank,
+                "is_top25": is_top25,
+                "division_group": "AP_TOP_25" if is_top25 else "NCAA_D1",
                 "tipoff_cst": tip_cst,
                 "status": str(c.get("status", {}).get("type", {}).get("name") or ""),
                 "market_total": float(ou) if ou is not None else None,
@@ -292,12 +303,38 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
             return by_loc[loc.lower().strip()]
         return None
 
+    def _fmt_display_matchup(g: dict[str, Any]) -> str:
+        away_abbr, home_abbr = [p.strip() for p in g["matchup"].split("@", 1)]
+        a_lbl = f"#{g['away_rank']} {away_abbr}" if g.get("away_rank") else away_abbr
+        h_lbl = f"#{g['home_rank']} {home_abbr}" if g.get("home_rank") else home_abbr
+        return f"{a_lbl} @ {h_lbl}"
+
     slate = _fetch_espn_ncaam_slate(target_date)
     predictions: list[dict[str, Any]] = []
+    unmatched_games: list[dict[str, Any]] = []
     for g in slate:
         h_row = _find_team(g["home_id"], g["home_name"], g["home_loc"])
         a_row = _find_team(g["away_id"], g["away_name"], g["away_loc"])
         if h_row is None or a_row is None:
+            unmatched_games.append(
+                {
+                    "matchup": g["matchup"],
+                    "display_matchup": _fmt_display_matchup(g),
+                    "away_name": g["away_name"],
+                    "home_name": g["home_name"],
+                    "away_logo": g["away_logo"],
+                    "home_logo": g["home_logo"],
+                    "away_rank": g["away_rank"],
+                    "home_rank": g["home_rank"],
+                    "is_top25": g["is_top25"],
+                    "division_group": g["division_group"],
+                    "tipoff_cst": g["tipoff_cst"],
+                    "market_total": g["market_total"],
+                    "spread_details": g["spread_details"],
+                    "odds_provider": g["odds_provider"],
+                    "note": "非 D1 对手或暂无 Torvik 评分 / 盘口",
+                }
+            )
             continue
         row_df = pd.DataFrame(
             [
@@ -320,7 +357,6 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
 
         mkt = g["market_total"]
         if mkt is not None:
-            # 80% market anchor + 20% Torvik statistical center
             anchored_center = round(0.80 * float(mkt) + 0.20 * stat_center, 1)
             hw = round(blend_q70, 1)
             diff_vs_mkt = round(stat_center - float(mkt), 1)
@@ -329,7 +365,6 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
             hw = round(stat_q70, 1)
             diff_vs_mkt = None
 
-        # Tier by tempo & spread volatility
         sp_abs = g["market_spread_abs"]
         if exp_tempo > 70.5 or (sp_abs is not None and sp_abs >= 14.0):
             tier = "LOW"
@@ -341,8 +376,15 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
         predictions.append(
             {
                 "matchup": g["matchup"],
+                "display_matchup": _fmt_display_matchup(g),
                 "away_team": str(a_row["torvik_team"]),
                 "home_team": str(h_row["torvik_team"]),
+                "away_logo": g["away_logo"],
+                "home_logo": g["home_logo"],
+                "away_rank": g["away_rank"],
+                "home_rank": g["home_rank"],
+                "is_top25": g["is_top25"],
+                "division_group": g["division_group"],
                 "tipoff_cst": g["tipoff_cst"],
                 "market_total": mkt,
                 "spread_details": g["spread_details"],
@@ -358,7 +400,7 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
             }
         )
 
-    # Sort by |diff_vs_mkt| descending? No, keep chronological tipoff like NBA P-014
+    ap_top25_total = sum(1 for g in slate if g["is_top25"])
     output = {
         "stats_only_mode": True,
         "date_cst": target_date,
@@ -381,7 +423,10 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
         },
         "slate_total_espn": len(slate),
         "slate_matched_torvik": len(predictions),
+        "ap_top25_count": ap_top25_total,
+        "d1_other_count": len(slate) - ap_top25_total,
         "predictions": predictions,
+        "unmatched_games": unmatched_games,
     }
 
     out_json.parent.mkdir(parents=True, exist_ok=True)
@@ -389,6 +434,149 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
     return output
 
 
+DEFAULT_DASHBOARD_PNG = Path("reports/ncaam_dashboard.png")
+
+
+def generate_ncaam_dashboard_png(
+    data: dict[str, Any],
+    output_path: Path = DEFAULT_DASHBOARD_PNG,
+) -> Path:
+    """Render a clean NCAAM Men's Basketball totals overview dashboard PNG."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.patches as mpatches
+    import matplotlib.pyplot as plt
+
+    preds = data.get("predictions", [])
+    unmatched = data.get("unmatched_games", [])
+    oof = data.get("oof_validation", {})
+    date_cst = str(data.get("date_cst") or "")
+    gen_cst = str(data.get("generated_at_cst") or "")
+
+    n_games = max(len(preds), 1)
+    fig_h = max(7.4, 3.0 + n_games * 0.54)
+    fig = plt.figure(figsize=(14.2, fig_h), dpi=160, facecolor="#f8fafc")
+    gs = fig.add_gridspec(2, 1, height_ratios=[1.25, max(n_games * 0.58, 3.4)], hspace=0.20)
+
+    ax_kpi = fig.add_subplot(gs[0])
+    ax_kpi.set_xlim(0, 100)
+    ax_kpi.set_ylim(0, 10)
+    ax_kpi.axis("off")
+
+    ax_kpi.text(
+        0.5, 9.2,
+        f"NCAA Men's Basketball Totals Overview  |  Slate: {date_cst}",
+        fontsize=15, fontweight="bold", color="#0f172a", va="top",
+    )
+    ax_kpi.text(
+        0.5, 7.35,
+        f"Statistical Learning Mode Only  |  Torvik Prior-Day Ratings ({str(data.get('rating_date_max',''))[:10]})  |  Generated: {gen_cst}",
+        fontsize=9.3, color="#475569", va="top",
+    )
+
+    cards = [
+        ("OOF STAT MAE", f"{oof.get('stat_mae', 0):.3f}", f"{oof.get('oof_games_stat', 0):,} D1 games", "#eff6ff", "#3b82f6"),
+        ("2027 CLOSE MAE", f"{oof.get('close_mae', 0):.3f}", f"q70: +/-{oof.get('close_q70_hw', 0):.2f} ({oof.get('market_sample_2027', 0):,})", "#f0fdf4", "#22c55e"),
+        ("80/20 ANCHORED", f"{oof.get('blend_80_20_mae', 0):.3f}", f"70% HW: +/-{oof.get('blend_80_20_q70_hw', 0):.1f} pts", "#ecfeff", "#06b6d4"),
+        ("AP TOP 25 TODAY", f"{data.get('ap_top25_count', 0)} game(s)", "Ranked via ESPN curatedRank", "#fefce8", "#eab308"),
+        ("NCAA D1 MATCHED", f"{len(preds)} / {data.get('slate_total_espn', 0)}", f"{len(unmatched)} non-D1/no-odds", "#faf5ff", "#a855f7"),
+    ]
+    card_w, gap = 18.8, 1.25
+    for idx, (title, main_val, sub_val, bg, border) in enumerate(cards):
+        x0 = 0.5 + idx * (card_w + gap)
+        rect = mpatches.FancyBboxPatch(
+            (x0, 0.7), card_w, 5.2,
+            boxstyle="round,pad=0.3,rounding_size=0.4",
+            facecolor=bg, edgecolor=border, linewidth=1.3,
+        )
+        ax_kpi.add_patch(rect)
+        ax_kpi.text(x0 + 0.65, 4.95, title, fontsize=7.4, fontweight="bold", color="#475569")
+        ax_kpi.text(x0 + 0.65, 2.95, main_val, fontsize=9.8, fontweight="bold", color="#0f172a")
+        ax_kpi.text(x0 + 0.65, 1.25, sub_val, fontsize=7.0, color="#334155")
+
+    ax = fig.add_subplot(gs[1])
+    ax.set_facecolor("#ffffff")
+
+    ordered = list(reversed(preds))
+    y_positions = list(range(len(ordered)))
+    vals: list[float] = []
+    for p in ordered:
+        vals.extend([float(p["exp70_low"]), float(p["exp70_high"]), float(p["stat_center"])])
+        if p.get("market_total") is not None:
+            vals.append(float(p["market_total"]))
+    min_x = (min(vals) - 6.0) if vals else 105.0
+    max_x = (max(vals) + 46.0) if vals else 210.0
+
+    tier_colors = {
+        "HIGH": ("#dbeafe", "#2563eb", "#1e3a8a"),
+        "MEDIUM": ("#fef3c7", "#d97706", "#92400e"),
+        "LOW": ("#fee2e2", "#dc2626", "#991b1b"),
+    }
+
+    for y, p in zip(y_positions, ordered):
+        tier = str(p.get("tier") or "MEDIUM")
+        face, edge, txt_col = tier_colors.get(tier, tier_colors["MEDIUM"])
+        lo, hi = float(p["exp70_low"]), float(p["exp70_high"])
+        center = float(p["anchored_center"])
+        stat_c = float(p["stat_center"])
+        mkt = p.get("market_total")
+
+        ax.barh(y, hi - lo, left=lo, height=0.56, color=face, edgecolor=edge, linewidth=1.35, zorder=2)
+        if mkt is not None:
+            ax.scatter([float(mkt)], [y], color=edge, marker="D", s=38, zorder=4)
+        ax.scatter([stat_c], [y], color="#0f172a", facecolor="#ffffff", marker="o", s=34, linewidths=1.5, zorder=5)
+
+        diff = p.get("diff_vs_mkt")
+        diff_str = f"({diff:+.1f})" if diff is not None else ""
+        mkt_str = f"DK {float(mkt):.1f}" if mkt is not None else "No Line"
+        rk_tag = "[TOP25] " if p.get("is_top25") else ""
+        note_txt = (
+            f"{rk_tag}{mkt_str} | Torvik {stat_c:.1f} {diff_str} | "
+            f"[{lo:.0f}-{hi:.0f}] | T:{p['exp_tempo']:.1f} [{tier}]"
+        )
+        anchor_x = max(hi, stat_c, float(mkt) if mkt is not None else hi) + 1.6
+        ax.text(anchor_x, y, note_txt, va="center", ha="left", fontsize=7.9, color=txt_col, fontweight="bold" if tier == "LOW" else "normal")
+
+    y_labels = [
+        f"{p['display_matchup']} ({str(p.get('tipoff_cst', '')).replace(f'{date_cst} ', '').replace(' CST', '')})"
+        for p in ordered
+    ]
+    ax.set_yticks(y_positions)
+    ax.set_yticklabels(y_labels, fontsize=8.8, fontweight="bold", color="#0f172a")
+    ax.set_xlim(min_x, max_x)
+    ax.set_xlabel("Total Points (80% Market + 20% Torvik Anchored 70% Interval)", fontsize=9.5, color="#334155")
+    ax.grid(axis="x", linestyle="--", alpha=0.35, color="#94a3b8")
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+
+    legend_handles = [
+        mpatches.Patch(facecolor="#dbeafe", edgecolor="#2563eb", label="HIGH Stability"),
+        mpatches.Patch(facecolor="#fef3c7", edgecolor="#d97706", label="MEDIUM"),
+        mpatches.Patch(facecolor="#fee2e2", edgecolor="#dc2626", label="LOW (Fast Tempo/Big Spread)"),
+        plt.Line2D([0], [0], marker="D", color="w", label="DraftKings Line", markerfacecolor="#2563eb", markersize=6.5),
+        plt.Line2D([0], [0], marker="o", color="w", label="Torvik Stat Center", markerfacecolor="#ffffff", markeredgecolor="#0f172a", markeredgewidth=1.4, markersize=6.5),
+    ]
+    ax.legend(handles=legend_handles, loc="upper left", bbox_to_anchor=(0, 1.12), ncol=5, frameon=True, facecolor="#ffffff", edgecolor="#e2e8f0", fontsize=7.8)
+
+    if unmatched:
+        u_txt = "Unmatched (AP Top 25 / Non-D1 or No Line): " + "; ".join(
+            f"{u['display_matchup']} ({u['away_name']} vs {u['home_name']})" for u in unmatched[:3]
+        )
+        fig.text(0.06, 0.012, u_txt, fontsize=7.8, color="#64748b", style="italic")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.subplots_adjust(left=0.145, right=0.985, top=0.94, bottom=0.11 if unmatched else 0.09)
+    fig.savefig(output_path, dpi=160, facecolor=fig.get_facecolor())
+    plt.close(fig)
+    return output_path
+
+
 if __name__ == "__main__":
-    res = run_ncaam_totals()
-    print(json.dumps(res, ensure_ascii=False, indent=2))
+    import sys
+
+    arg_date = sys.argv[1].strip() if len(sys.argv) > 1 and sys.argv[1].strip() else None
+    res = run_ncaam_totals(date_cst=arg_date)
+    png_out = generate_ncaam_dashboard_png(res)
+    print(f"Saved JSON: {DEFAULT_OUT_JSON} | PNG: {png_out} | Top25: {res['ap_top25_count']} | D1 matched: {res['slate_matched_torvik']}/{res['slate_total_espn']}")
+
