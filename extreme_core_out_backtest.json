@@ -1,0 +1,160 @@
+{
+  "dataset_counts": {
+    "full": 48,
+    "clean": 30,
+    "extreme_core_out": 18
+  },
+  "residual_stats": {
+    "full": {
+      "mean": 0.77,
+      "median": 0.5,
+      "sd": 15.2,
+      "mae": 12.08,
+      "skew": 0.035,
+      "kurtosis": -0.316,
+      "hit_18_5_pct": 81.25
+    },
+    "clean": {
+      "mean": 2.77,
+      "median": 2.0,
+      "sd": 14.13,
+      "mae": 11.57,
+      "skew": 0.071,
+      "kurtosis": -0.613,
+      "hit_18_5_pct": 83.33
+    },
+    "extreme_core_out": {
+      "mean": -2.56,
+      "median": -4.0,
+      "sd": 16.7,
+      "mae": 12.94,
+      "skew": 0.17,
+      "kurtosis": -0.128,
+      "p15": -15.95,
+      "p85": 15.75,
+      "min": -37.5,
+      "max": 28.5,
+      "hit_18_5_pct": 77.78
+    }
+  },
+  "extreme_band_comparison": [
+    {
+      "band": "[-18.5, +18.5] (baseline sym)",
+      "width": 37.0,
+      "mid_shift": 0.0,
+      "n": 18,
+      "hits": 14,
+      "hit_rate_pct": 77.78,
+      "miss_low": 2,
+      "miss_high": 2,
+      "miss_low_pct": 11.11,
+      "miss_high_pct": 11.11
+    },
+    {
+      "band": "[-18.5, +20.0] (proposed asym)",
+      "width": 38.5,
+      "mid_shift": 0.75,
+      "n": 18,
+      "hits": 14,
+      "hit_rate_pct": 77.78,
+      "miss_low": 2,
+      "miss_high": 2,
+      "miss_low_pct": 11.11,
+      "miss_high_pct": 11.11
+    },
+    {
+      "band": "[-19.25, +19.25] (eq-width sym)",
+      "width": 38.5,
+      "mid_shift": 0.0,
+      "n": 18,
+      "hits": 14,
+      "hit_rate_pct": 77.78,
+      "miss_low": 2,
+      "miss_high": 2,
+      "miss_low_pct": 11.11,
+      "miss_high_pct": 11.11
+    },
+    {
+      "band": "[-20.0, +18.5] (mirrored down-shift)",
+      "width": 38.5,
+      "mid_shift": -0.75,
+      "n": 18,
+      "hits": 14,
+      "hit_rate_pct": 77.78,
+      "miss_low": 2,
+      "miss_high": 2,
+      "miss_low_pct": 11.11,
+      "miss_high_pct": 11.11
+    },
+    {
+      "band": "[-21.0, +16.0] (mean-centered -2.5 ±18.5)",
+      "width": 37.0,
+      "mid_shift": -2.5,
+      "n": 18,
+      "hits": 14,
+      "hit_rate_pct": 77.78,
+      "miss_low": 1,
+      "miss_high": 3,
+      "miss_low_pct": 5.56,
+      "miss_high_pct": 16.67
+    }
+  ],
+  "extreme_raw_misses_or_tails": [
+    {
+      "date": "2026-12-26",
+      "matchup": "TOR @ ORL",
+      "consensus_total": 215.5,
+      "actual_total": 178,
+      "resid": -37.5,
+      "final_score": "ORL 94-84 TOR"
+    },
+    {
+      "date": "2026-12-27",
+      "matchup": "OKC @ HOU",
+      "consensus_total": 202.5,
+      "actual_total": 221,
+      "resid": 18.5,
+      "final_score": "OKC 119-102 HOU"
+    },
+    {
+      "date": "2026-12-27",
+      "matchup": "MIN @ GSW",
+      "consensus_total": 229.5,
+      "actual_total": 209,
+      "resid": -20.5,
+      "final_score": "GSW 105-104 MIN"
+    },
+    {
+      "date": "2026-12-28",
+      "matchup": "MIN @ DEN",
+      "consensus_total": 229.5,
+      "actual_total": 214,
+      "resid": -15.5,
+      "final_score": "MIN 113-101 DEN"
+    },
+    {
+      "date": "2026-12-29",
+      "matchup": "MIA @ DAL",
+      "consensus_total": 230.5,
+      "actual_total": 214,
+      "resid": -16.5,
+      "final_score": "DAL 115-99 MIA"
+    },
+    {
+      "date": "2026-12-29",
+      "matchup": "BKN @ POR",
+      "consensus_total": 223.5,
+      "actual_total": 250,
+      "resid": 26.5,
+      "final_score": "POR 132-118 BKN"
+    },
+    {
+      "date": "2026-12-31",
+      "matchup": "ORL @ IND",
+      "consensus_total": 216.5,
+      "actual_total": 245,
+      "resid": 28.5,
+      "final_score": "ORL 135-110 IND"
+    }
+  ]
+}
