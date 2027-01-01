@@ -62,16 +62,33 @@ def publish_reports_to_github(
     prob_json: Path = DEFAULT_PROB_JSON,
     report_html: Path = DEFAULT_REPORT_PATH,
     dashboard_png: Path = DEFAULT_DASHBOARD_PNG_PATH,
+    db_path: Path | None = None,
 ) -> tuple[bool, str]:
     """Copy latest report files into publish_dir and commit/push to GitHub if changed."""
+    from scripts.config import DB_PATH
+
+    target_db = Path(db_path) if db_path is not None else DB_PATH
+    png_path = Path(dashboard_png)
+    prob_path = Path(prob_json)
+    if target_db.exists():
+        png_stale = (
+            not png_path.exists()
+            or target_db.stat().st_mtime > png_path.stat().st_mtime
+            or (prob_path.exists() and prob_path.stat().st_mtime > png_path.stat().st_mtime)
+        )
+        if png_stale and (db_path is not None or png_path == DEFAULT_DASHBOARD_PNG_PATH):
+            from scripts.report import generate_dashboard_png
+
+            generate_dashboard_png(db_path=target_db, output_path=png_path, date=date)
+
     ok, msg = _ensure_repo(repo_url, publish_dir, branch)
     if not ok:
         return False, msg
 
     files_to_copy = [
-        (Path(prob_json), "prob_predictions.json"),
+        (prob_path, "prob_predictions.json"),
         (Path(report_html), "nba_p014_report.html"),
-        (Path(dashboard_png), "nba_p014_dashboard.png"),
+        (png_path, "nba_p014_dashboard.png"),
     ]
     copied: list[str] = []
     for src, dst_name in files_to_copy:

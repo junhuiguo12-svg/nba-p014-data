@@ -220,7 +220,9 @@ def main() -> None:
         finally:
             conn.close()
         _refresh_real_history_if_live(args.dry_run)
-        prob_rows = score_slate_probabilities(db_path=args.db, target_date=args.date)
+        prob_rows = score_slate_probabilities(
+            db_path=args.db, target_date=args.date, refresh_dashboard_png=False
+        )
         prob_settled = settle_prob_predictions(db_path=args.db, date=args.date)
         cal = run_calibration(db_path=args.db, half_width=args.half_width)
         bt = run_daily_backtest(db_path=args.db, target_date=args.date, save_log=True)

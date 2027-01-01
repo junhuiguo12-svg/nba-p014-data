@@ -13,7 +13,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from scripts.config import DATA_DIR, DB_PATH, DEFAULT_HALF_WIDTH, Z_70_PERCENT
+from scripts.config import (
+    DATA_DIR,
+    DB_PATH,
+    DEFAULT_DASHBOARD_PNG_PATH,
+    DEFAULT_HALF_WIDTH,
+    Z_70_PERCENT,
+)
 from scripts.features import build_feature_matrix
 from scripts.prob_model import DEFAULT_SCORE_BUCKETS, ProbabilisticNBATotalModel, student_t_range_prob
 from scripts.store import fetch_games, get_connection
@@ -276,6 +282,8 @@ def score_slate_probabilities(
     df: float = 6.0,
     lgb_weight: float = 0.10,
     conformal_target: float = 0.66,
+    dashboard_png: Path | None = None,
+    refresh_dashboard_png: bool = True,
 ) -> list[dict[str, Any]]:
     """Train tuned probabilistic model on real history and score slate games in SQLite."""
     from scripts.fetch_slate import derive_bucket_probs_from_strikes
@@ -472,6 +480,16 @@ def score_slate_probabilities(
             ),
             encoding="utf-8",
         )
+    if refresh_dashboard_png and target_date:
+        png_target = (
+            Path(dashboard_png)
+            if dashboard_png is not None
+            else (DEFAULT_DASHBOARD_PNG_PATH if out_json and Path(out_json) == DEFAULT_PROB_JSON else None)
+        )
+        if png_target is not None:
+            from scripts.report import generate_dashboard_png
+
+            generate_dashboard_png(db_path=db_path, output_path=png_target, date=target_date)
     return results
 
 
