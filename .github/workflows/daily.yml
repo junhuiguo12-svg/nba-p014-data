@@ -2,8 +2,8 @@ name: NBA P-014 Daily Pipeline
 
 on:
   schedule:
-    # UTC 16:00 = 10:00 CST (America/Chicago winter) / 11:00 CDT (summer)
-    - cron: '0 16 * * *'
+    # UTC 13:30 = 07:30 CST (America/Chicago winter) / 08:30 CDT (summer)
+    - cron: '30 13 * * *'
   workflow_dispatch:
     inputs:
       date:
