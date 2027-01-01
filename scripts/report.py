@@ -553,8 +553,11 @@ def generate_dashboard_png(
                     f"{src_label} {cons:.1f}{mv_tag} [{r_low:.0f}-{r_high:.0f}] | "
                     f"O/U:{shadow_t} ML:{shadow_m}{tier_tag}{inj_tag}"
                 )
+                text_anchor = float(r_high)
+                if g.get("actual_total") is not None and float(g["actual_total"]) > text_anchor:
+                    text_anchor = float(g["actual_total"]) + 1.0
                 ax.text(
-                    float(r_high) + 1.8,
+                    text_anchor + 1.8,
                     y,
                     note_txt,
                     va="center",
