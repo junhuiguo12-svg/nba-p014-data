@@ -1,0 +1,403 @@
+{
+  "stats_only_mode": true,
+  "dataset": {
+    "total_games_valid": 13325,
+    "oof_games_all": 11100,
+    "market_games_2027": 2067,
+    "date_range": "2024-11-09 ~ 2026-12-31"
+  },
+  "best_lgb_weight": 0.15,
+  "factors_ranked": [
+    {
+      "feature": "box_avg_tot10",
+      "label": "近10场场均总分",
+      "corr_total": 0.4054,
+      "r2_total_pct": 16.44,
+      "std_beta_pts": 3.03,
+      "corr_mkt_resid": -0.0165
+    },
+    {
+      "feature": "tv_proj_total",
+      "label": "Torvik 综合预测总分",
+      "corr_total": 0.4046,
+      "r2_total_pct": 16.37,
+      "std_beta_pts": 3.456,
+      "corr_mkt_resid": -0.0161
+    },
+    {
+      "feature": "box_avg_tot5",
+      "label": "近5场场均总分",
+      "corr_total": 0.3778,
+      "r2_total_pct": 14.27,
+      "std_beta_pts": 0.278,
+      "corr_mkt_resid": -0.0041
+    },
+    {
+      "feature": "tv_exp_tempo",
+      "label": "Torvik 预期回合节奏",
+      "corr_total": 0.3564,
+      "r2_total_pct": 12.7,
+      "std_beta_pts": 3.267,
+      "corr_mkt_resid": -0.014
+    },
+    {
+      "feature": "box_exp_poss10",
+      "label": "近10场实测回合数",
+      "corr_total": 0.3282,
+      "r2_total_pct": 10.77,
+      "std_beta_pts": -0.127,
+      "corr_mkt_resid": -0.0036
+    },
+    {
+      "feature": "box_exp_poss5",
+      "label": "近5场实测回合数",
+      "corr_total": 0.3134,
+      "r2_total_pct": 9.82,
+      "std_beta_pts": 0.344,
+      "corr_mkt_resid": -0.0018
+    },
+    {
+      "feature": "box_off_eff10",
+      "label": "近10场进攻效率 (Pts/100)",
+      "corr_total": 0.2039,
+      "r2_total_pct": 4.16,
+      "std_beta_pts": -0.673,
+      "corr_mkt_resid": 0.0069
+    },
+    {
+      "feature": "box_fb_rate10",
+      "label": "近10场快攻得分 (FB/100)",
+      "corr_total": 0.1901,
+      "r2_total_pct": 3.61,
+      "std_beta_pts": 0.522,
+      "corr_mkt_resid": -0.017
+    },
+    {
+      "feature": "tv_oe_sum",
+      "label": "Torvik 双方进攻效率之和",
+      "corr_total": 0.1886,
+      "r2_total_pct": 3.56,
+      "std_beta_pts": 0.013,
+      "corr_mkt_resid": -0.0123
+    },
+    {
+      "feature": "box_efg10",
+      "label": "近10场有效命中率 (eFG%)",
+      "corr_total": 0.1569,
+      "r2_total_pct": 2.46,
+      "std_beta_pts": -0.353,
+      "corr_mkt_resid": -0.0068
+    },
+    {
+      "feature": "box_tov_rate10",
+      "label": "近10场失误率 (TOV%)",
+      "corr_total": -0.1432,
+      "r2_total_pct": 2.05,
+      "std_beta_pts": -0.656,
+      "corr_mkt_resid": -0.0444
+    },
+    {
+      "feature": "box_paint_rate10",
+      "label": "近10场内线得分 (Paint/100)",
+      "corr_total": 0.1164,
+      "r2_total_pct": 1.35,
+      "std_beta_pts": 0.188,
+      "corr_mkt_resid": 0.0214
+    },
+    {
+      "feature": "box_ft_pct10",
+      "label": "近10场罚球命中率 (FT%)",
+      "corr_total": 0.0992,
+      "r2_total_pct": 0.98,
+      "std_beta_pts": 0.463,
+      "corr_mkt_resid": -0.0162
+    },
+    {
+      "feature": "box_def_eff10",
+      "label": "近10场失分效率 (Pts/100)",
+      "corr_total": 0.0978,
+      "r2_total_pct": 0.96,
+      "std_beta_pts": -0.522,
+      "corr_mkt_resid": -0.0348
+    },
+    {
+      "feature": "box_fg3a_rate10",
+      "label": "近10场三分出手占比 (3PAr)",
+      "corr_total": 0.0939,
+      "r2_total_pct": 0.88,
+      "std_beta_pts": 1.024,
+      "corr_mkt_resid": -0.0281
+    },
+    {
+      "feature": "box_ft_rate10",
+      "label": "近10场罚球率 (FTr)",
+      "corr_total": 0.0843,
+      "r2_total_pct": 0.71,
+      "std_beta_pts": -0.149,
+      "corr_mkt_resid": 0.0105
+    },
+    {
+      "feature": "box_fg3_pct10",
+      "label": "近10场三分命中率 (3P%)",
+      "corr_total": 0.068,
+      "r2_total_pct": 0.46,
+      "std_beta_pts": -0.195,
+      "corr_mkt_resid": -0.0008
+    },
+    {
+      "feature": "tv_sos_avg",
+      "label": "赛程强度均值 (SOS)",
+      "corr_total": 0.0531,
+      "r2_total_pct": 0.28,
+      "std_beta_pts": 0.048,
+      "corr_mkt_resid": -0.0371
+    },
+    {
+      "feature": "is_conf",
+      "label": "联盟内比赛",
+      "corr_total": -0.0455,
+      "r2_total_pct": 0.21,
+      "std_beta_pts": 0.81,
+      "corr_mkt_resid": 0.03
+    },
+    {
+      "feature": "month_idx",
+      "label": "月份趋势 (Nov–Apr)",
+      "corr_total": 0.0428,
+      "r2_total_pct": 0.18,
+      "std_beta_pts": -0.345,
+      "corr_mkt_resid": -0.0219
+    },
+    {
+      "feature": "tv_barthag_gap",
+      "label": "双方实力悬殊度 (|Barthag差|)",
+      "corr_total": 0.0407,
+      "r2_total_pct": 0.17,
+      "std_beta_pts": 0.438,
+      "corr_mkt_resid": -0.0189
+    },
+    {
+      "feature": "box_rest_avg",
+      "label": "双方平均休息天数",
+      "corr_total": 0.0256,
+      "r2_total_pct": 0.07,
+      "std_beta_pts": -0.014,
+      "corr_mkt_resid": -0.0129
+    },
+    {
+      "feature": "box_any_b2b",
+      "label": "背靠背 (任意一队 B2B)",
+      "corr_total": -0.0214,
+      "r2_total_pct": 0.05,
+      "std_beta_pts": -0.231,
+      "corr_mkt_resid": 0.0388
+    },
+    {
+      "feature": "box_pf_rate10",
+      "label": "近10场犯规率 (PF/Poss)",
+      "corr_total": -0.0169,
+      "r2_total_pct": 0.03,
+      "std_beta_pts": -0.275,
+      "corr_mkt_resid": -0.0305
+    },
+    {
+      "feature": "tv_de_sum",
+      "label": "Torvik 双方防守效率之和",
+      "corr_total": 0.0115,
+      "r2_total_pct": 0.01,
+      "std_beta_pts": -0.253,
+      "corr_mkt_resid": 0.0064
+    },
+    {
+      "feature": "box_oreb_rate10",
+      "label": "近10场前场篮板率 (OReb%)",
+      "corr_total": 0.0081,
+      "r2_total_pct": 0.01,
+      "std_beta_pts": 0.09,
+      "corr_mkt_resid": -0.0011
+    },
+    {
+      "feature": "is_neutral",
+      "label": "中立场地",
+      "corr_total": -0.0081,
+      "r2_total_pct": 0.01,
+      "std_beta_pts": -0.323,
+      "corr_mkt_resid": 0.0275
+    },
+    {
+      "feature": "box_fg3_streak",
+      "label": "近期三分手感热冷 (EWMA5−10)",
+      "corr_total": 0.0065,
+      "r2_total_pct": 0.0,
+      "std_beta_pts": 0.001,
+      "corr_mkt_resid": 0.0218
+    }
+  ],
+  "oof_models_all": {
+    "torvik_baseline_ridge": {
+      "n": 11100,
+      "mae": 13.575,
+      "rmse": 17.124,
+      "sd": 17.12,
+      "mean_err": -0.21,
+      "q70_hw": 17.45
+    },
+    "factor_ridge": {
+      "n": 11100,
+      "mae": 13.47,
+      "rmse": 17.018,
+      "sd": 17.02,
+      "mean_err": 0.25,
+      "q70_hw": 17.21
+    },
+    "factor_lightgbm": {
+      "n": 11100,
+      "mae": 13.575,
+      "rmse": 17.187,
+      "sd": 17.19,
+      "mean_err": 0.14,
+      "q70_hw": 17.53
+    },
+    "ensemble_ridge_lgb_85_15": {
+      "n": 11100,
+      "mae": 13.464,
+      "rmse": 17.014,
+      "sd": 17.01,
+      "mean_err": 0.23,
+      "q70_hw": 17.24
+    }
+  },
+  "market_2027_compare": {
+    "close_baseline": {
+      "n": 2067,
+      "mae": 13.06,
+      "rmse": 16.604,
+      "sd": 16.61,
+      "mean_err": 0.11,
+      "q70_hw": 16.5
+    },
+    "torvik_baseline_ridge": {
+      "n": 2067,
+      "mae": 13.5,
+      "rmse": 17.096,
+      "sd": 17.1,
+      "mean_err": -0.16,
+      "q70_hw": 17.23
+    },
+    "factor_ensemble": {
+      "n": 2067,
+      "mae": 13.4,
+      "rmse": 16.972,
+      "sd": 16.97,
+      "mean_err": -0.51,
+      "q70_hw": 17.03
+    },
+    "blend_80_close_20_ensemble": {
+      "n": 2067,
+      "mae": 13.073,
+      "rmse": 16.617,
+      "sd": 16.62,
+      "mean_err": -0.02,
+      "q70_hw": 17.01
+    },
+    "residual_model": {
+      "n": 1652,
+      "mae": 13.133,
+      "rmse": 16.83,
+      "sd": 16.82,
+      "mean_err": 0.71,
+      "q70_hw": 16.98
+    }
+  },
+  "ou_accuracy_2027": {
+    "torvik_baseline_ridge": {
+      "n": 2067,
+      "ou_acc_pct": 49.83,
+      "ou_acc_diff6_pct": 52.53,
+      "n_diff6": 316,
+      "auc": 0.5008,
+      "brier": 0.2617,
+      "corr_with_resid": 0.0106
+    },
+    "factor_ridge": {
+      "n": 2067,
+      "ou_acc_pct": 50.31,
+      "ou_acc_diff6_pct": 47.4,
+      "n_diff6": 192,
+      "auc": 0.4987,
+      "brier": 0.2595,
+      "corr_with_resid": 0.0007
+    },
+    "factor_lightgbm": {
+      "n": 2067,
+      "ou_acc_pct": 49.93,
+      "ou_acc_diff6_pct": 54.22,
+      "n_diff6": 249,
+      "auc": 0.5005,
+      "brier": 0.2597,
+      "corr_with_resid": 0.0113
+    },
+    "factor_ensemble": {
+      "n": 2067,
+      "ou_acc_pct": 49.98,
+      "ou_acc_diff6_pct": 47.47,
+      "n_diff6": 198,
+      "auc": 0.4991,
+      "brier": 0.2592,
+      "corr_with_resid": 0.0024
+    },
+    "residual_model": {
+      "n": 1652,
+      "ou_acc_pct": 51.09,
+      "ou_acc_diff6_pct": null,
+      "n_diff6": 0,
+      "auc": 0.5179,
+      "brier": 0.2511,
+      "corr_with_resid": -0.0003
+    }
+  },
+  "regime_q70_widths": [
+    {
+      "regime": "慢节奏 (Tempo < 67)",
+      "n": 312,
+      "mae": 13.21,
+      "q70_hw": 16.56
+    },
+    {
+      "regime": "中节奏 (Tempo 67–71)",
+      "n": 1385,
+      "mae": 12.97,
+      "q70_hw": 17.02
+    },
+    {
+      "regime": "快节奏 (Tempo > 71)",
+      "n": 370,
+      "mae": 13.33,
+      "q70_hw": 17.21
+    },
+    {
+      "regime": "高犯规局 (PF/Poss Top 33%)",
+      "n": 682,
+      "mae": 12.76,
+      "q70_hw": 16.12
+    },
+    {
+      "regime": "高三分占比 (3PAr Top 33%)",
+      "n": 682,
+      "mae": 13.42,
+      "q70_hw": 17.22
+    },
+    {
+      "regime": "背靠背 (any B2B)",
+      "n": 129,
+      "mae": 13.44,
+      "q70_hw": 18.12
+    },
+    {
+      "regime": "大让分 (|Spread| ≥ 14)",
+      "n": 602,
+      "mae": 12.58,
+      "q70_hw": 16.11
+    }
+  ]
+}
