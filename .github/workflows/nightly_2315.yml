@@ -1,0 +1,84 @@
+name: NBA P-014 Nightly 23:15 CST Update
+
+on:
+  schedule:
+    # UTC 05:15 = 23:15 CST (America/Chicago winter) / 00:15 CDT (summer)
+    - cron: '15 5 * * *'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Override target date (YYYY-MM-DD, America/Chicago). Leave blank for auto.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nba-p014-daily
+  cancel-in-progress: false
+
+jobs:
+  nightly-2315-update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TZ: America/Chicago
+      PYTHONUNBUFFERED: '1'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Compute evening slate date (CST)
+        id: dates
+        run: |
+          if [ -n "${{ github.event.inputs.date }}" ]; then
+            SLATE="${{ github.event.inputs.date }}"
+          else
+            HR=$(TZ=America/Chicago date +%H)
+            if [ "$HR" -lt 6 ]; then
+              SLATE=$(TZ=America/Chicago date -d "yesterday" +%Y-%m-%d)
+            else
+              SLATE=$(TZ=America/Chicago date +%Y-%m-%d)
+            fi
+          fi
+          echo "slate_date=$SLATE" >> "$GITHUB_OUTPUT"
+          echo "Nightly 23:15 CST update for slate: $SLATE"
+
+      - name: Settle completed NBA games & regenerate reports/PNG
+        run: |
+          python3 -m scripts.daily settle --date "${{ steps.dates.outputs.slate_date }}" --no-push
+
+      - name: Sync reports to repo root for Raw URLs
+        run: |
+          cp -f reports/prob_predictions.json prob_predictions.json
+          cp -f reports/nba_p014_report.html nba_p014_report.html
+          cp -f reports/nba_p014_dashboard.png nba_p014_dashboard.png
+
+      - name: Commit and push updated data & PNG
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add prob_predictions.json nba_p014_report.html nba_p014_dashboard.png \
+                  data/nba_p014.db data/nba_p014_export.csv data/nba_real_games.csv data/html_versions.json
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "chore: nightly 23:15 CST update for ${{ steps.dates.outputs.slate_date }} (completed games)"
+          git pull --rebase origin main
+          git push origin main
