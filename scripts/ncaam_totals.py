@@ -43,14 +43,14 @@ def _norm_tok(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
 
 
-def _parse_kalshi_mid_spread(m: dict[str, Any]) -> tuple[float | None, float | None]:
+def _parse_kalshi_quote(m: dict[str, Any]) -> tuple[float | None, float | None, float | None, float | None]:
     bid = m.get("yes_bid_dollars")
     ask = m.get("yes_ask_dollars")
     if bid is not None and ask is not None:
         try:
             b, a = float(bid), float(ask)
             if 0.0 <= b <= a <= 1.0 and (a > 0):
-                return (b + a) / 2.0, a - b
+                return round(b, 4), round(a, 4), (b + a) / 2.0, a - b
         except (TypeError, ValueError):
             pass
     yb, ya = m.get("yes_bid"), m.get("yes_ask")
@@ -58,10 +58,15 @@ def _parse_kalshi_mid_spread(m: dict[str, Any]) -> tuple[float | None, float | N
         try:
             b, a = float(yb) / 100.0, float(ya) / 100.0
             if 0.0 <= b <= a <= 1.0 and (a > 0):
-                return (b + a) / 2.0, a - b
+                return round(b, 4), round(a, 4), (b + a) / 2.0, a - b
         except (TypeError, ValueError):
             pass
-    return None, None
+    return None, None, None, None
+
+
+def _parse_kalshi_mid_spread(m: dict[str, Any]) -> tuple[float | None, float | None]:
+    _, _, mid, spread = _parse_kalshi_quote(m)
+    return mid, spread
 
 
 def _fetch_kalshi_ncaam_ou_events(date_cst: str, max_pages: int = 8) -> dict[str, list[dict[str, Any]]]:
@@ -87,7 +92,7 @@ def _fetch_kalshi_ncaam_ou_events(date_cst: str, max_pages: int = 8) -> dict[str
             strike = m.get("floor_strike")
             if strike is None:
                 continue
-            mid, spread = _parse_kalshi_mid_spread(m)
+            yes_bid, yes_ask, mid, spread = _parse_kalshi_quote(m)
             if mid is None or spread is None or spread > 0.12:
                 continue
             ev = str(m.get("event_ticker") or "")
@@ -95,6 +100,8 @@ def _fetch_kalshi_ncaam_ou_events(date_cst: str, max_pages: int = 8) -> dict[str
             events.setdefault(suffix.upper(), []).append(
                 {
                     "strike": float(strike),
+                    "yes_bid": yes_bid,
+                    "yes_ask": yes_ask,
                     "p_over": round(float(mid), 4),
                     "spread": round(float(spread), 4),
                     "ticker": ticker,
@@ -570,6 +577,7 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
 
         predictions.append(
             {
+                "event_id": g.get("event_id"),
                 "matchup": g["matchup"],
                 "display_matchup": _fmt_display_matchup(g),
                 "away_team": str(a_row["torvik_team"]),
@@ -582,10 +590,14 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
                 "division_group": g["division_group"],
                 "tipoff_cst": g["tipoff_cst"],
                 "market_total": mkt,
+                "market_spread_abs": g["market_spread_abs"],
                 "ou_line": ou_line,
                 "ou_source": ou_source,
                 "kalshi_event": k_event,
                 "kalshi_main_line": k_main["strike"] if k_main else None,
+                "kalshi_main_bid": k_main.get("yes_bid") if k_main else None,
+                "kalshi_main_ask": k_main.get("yes_ask") if k_main else None,
+                "kalshi_main_spread": k_main.get("spread") if k_main else None,
                 "kalshi_p_over": k_p_over,
                 "kalshi_p_under": k_p_under,
                 "kalshi_strikes": k_strikes,
@@ -651,6 +663,14 @@ def run_ncaam_totals(date_cst: str | None = None, out_json: Path = DEFAULT_OUT_J
         "predictions": predictions,
         "unmatched_games": unmatched_games,
     }
+
+    try:
+        from scripts.ncaam_readiness import compute_ncaam_readiness, upsert_ncaam_predictions
+
+        upsert_ncaam_predictions(output)
+        output["readiness"] = compute_ncaam_readiness()
+    except Exception:
+        pass
 
     out_json.parent.mkdir(parents=True, exist_ok=True)
     out_json.write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
