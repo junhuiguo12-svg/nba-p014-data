@@ -284,6 +284,9 @@ def run_calibration(
     width_comparison = compare_half_widths(games, compare_widths)
     shadow = compute_shadow_summary(games)
     model_status = get_model_status(db_path)
+    from scripts.readiness import compute_readiness_metrics
+
+    readiness = compute_readiness_metrics(db_path=db_path, half_width=half_width)
 
     return {
         "stats_only_mode": True,
@@ -297,6 +300,7 @@ def run_calibration(
         "model_status": model_status,
         "width_comparison": width_comparison,
         "shadow": asdict(shadow),
+        "readiness": readiness,
     }
 
 
@@ -347,6 +351,10 @@ def format_calibration_text(result: dict[str, Any]) -> str:
             f"  常规独赢 (Moneyline)   : {sh['ml_wins']}/{sh['ml_settled']} ({sh['ml_win_rate'] * 100:.1f}%)",
         ]
     )
+    if result.get("readiness"):
+        from scripts.readiness import format_readiness_text
+
+        lines.extend(["", format_readiness_text(result["readiness"])])
     return "\n".join(lines)
 
 

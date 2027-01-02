@@ -361,6 +361,46 @@ def generate_html_report(
 </body>
 </html>
 """
+    rd = cal.get("readiness")
+    if rd:
+        cov = rd["coverage"]
+        rcal = rd["calibration"]
+        rclv = rd["clv"]
+        rsl = rd["slices"]
+        brier_txt = (
+            f"模型 {rcal['model_brier']:.4f} vs 市场 {rcal['market_brier']:.4f} | "
+            f"LogLoss {rcal['model_logloss']:.4f} vs {rcal['market_logloss']:.4f} | "
+            f"净EV {rcal['net_ev_per_unit']:+.4f} ({html.escape(str(rcal['quotes_source']))})"
+            if rcal["n_scored"] > 0
+            else "暂无已结算 bucket 预测样本"
+        )
+        clv_txt = (
+            f"{rclv['mean_clv']:+.2f} 分 (正占比 {rclv['positive_clv_rate']*100:.1f}%, n={rclv['n_moved']})"
+            if rclv["n_moved"] > 0
+            else "待累积非零变盘样本"
+        )
+        readiness_html = (
+            '<div class="section">'
+            f"<h2>实盘成熟度 4 关追踪（纯统计影子模式 · {html.escape(str(rd['status']))}）</h2>"
+            '<div class="grid">'
+            f'<div class="card"><div class="label">1. 样本进度 (目标 {cov["target_samples"]})</div>'
+            f'<div class="val">{cov["settled_count"]}/{cov["target_samples"]} ({cov["progress_pct"]:.1f}%)</div>'
+            f'<div class="sub">bid/ask快照: {cov["games_with_quotes"]} | 让分spread: {cov["games_with_spread"]}</div></div>'
+            f'<div class="card"><div class="label">2. 概率校准 &amp; 扣费净EV (n={rcal["n_scored"]})</div>'
+            f'<div class="val" style="font-size:15px;">{brier_txt}</div>'
+            f'<div class="sub">half-spread: {rcal["avg_half_spread_used"]:.3f} | 含 Kalshi 手续费估算</div></div>'
+            f'<div class="card"><div class="label">3. CLV (早盘→收盘优势)</div>'
+            f'<div class="val" style="font-size:18px;">{clv_txt}</div>'
+            f'<div class="sub">open_total覆盖: {cov["games_with_open"]} | 非零变盘: {cov["games_with_line_move"]}</div></div>'
+            f'<div class="card"><div class="label">4. 高波动切片</div>'
+            f'<div class="val" style="font-size:14px;">缺核 {rsl["extreme_core_out"]["hits"]}/{rsl["extreme_core_out"]["n"]} | B2B+大让分 {rsl["b2b_big_spread"]["hits"]}/{rsl["b2b_big_spread"]["n"]}</div>'
+            f'<div class="sub">常规休息: {rsl["normal_rested"]["hits"]}/{rsl["normal_rested"]["n"]} (MAE {rsl["normal_rested"]["mae"]:.2f})</div></div>'
+            "</div></div>"
+        )
+    else:
+        readiness_html = ""
+
+    html_doc = html_doc.replace("</div>\n</body>", f"  {readiness_html}\n</div>\n</body>")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(html_doc, encoding="utf-8")
     return output_path

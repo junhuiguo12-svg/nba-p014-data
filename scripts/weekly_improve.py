@@ -158,8 +158,16 @@ def run_weekly_improvement(
                 f"±18.5 `{row['hit_rate_18_5']*100:.1f}%` | Pace10 `{row['hit_rate_pace10_hw']*100:.1f}%`"
             )
 
+    from scripts.readiness import compute_readiness_metrics, format_readiness_text
+
+    rd = compute_readiness_metrics(db_path=db_path)
     lines.extend(
         [
+            "",
+            "## 五、实盘成熟度 4 关追踪（纯统计影子模式）",
+            "```text",
+            format_readiness_text(rd),
+            "```",
             "",
             "## 下一步建议",
             "- 若连续两周因样本外护栏未更新，说明当前参数已接近稳定；继续累积真实赛果即可。",

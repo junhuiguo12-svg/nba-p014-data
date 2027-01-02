@@ -41,6 +41,7 @@ ADAPTIVE_COLUMNS = [
     ("open_total", "REAL"),
     ("line_move", "REAL"),
     ("close_spread_abs", "REAL"),
+    ("kalshi_quotes_json", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 SCHEMA_SQL = """
@@ -74,6 +75,7 @@ CREATE TABLE IF NOT EXISTS games (
     open_total REAL,
     line_move REAL,
     close_spread_abs REAL,
+    kalshi_quotes_json TEXT NOT NULL DEFAULT '',
     UNIQUE(date, matchup)
 );
 
@@ -364,6 +366,7 @@ def upsert_game(conn: sqlite3.Connection, record: dict[str, Any]) -> None:
         open_total,
         line_move,
         close_spread_abs,
+        str(record.get("kalshi_quotes_json", "") or ""),
     )
 
     conn.execute(
@@ -401,7 +404,8 @@ def upsert_game(conn: sqlite3.Connection, record: dict[str, Any]) -> None:
                 THEN ROUND(COALESCE(excluded.consensus_total, games.consensus_total) - COALESCE(games.open_total, excluded.open_total), 2)
                 ELSE COALESCE(excluded.line_move, games.line_move)
             END,
-            close_spread_abs=COALESCE(excluded.close_spread_abs, games.close_spread_abs)
+            close_spread_abs=COALESCE(excluded.close_spread_abs, games.close_spread_abs),
+            kalshi_quotes_json=CASE WHEN excluded.kalshi_quotes_json != '' THEN excluded.kalshi_quotes_json ELSE games.kalshi_quotes_json END
         """,
         values,
     )

@@ -107,6 +107,7 @@ class ConsensusLine:
     kalshi_strikes: dict[float, float] = field(default_factory=dict)
     odds_source: str = "Kalshi"
     close_spread_abs: float | None = None
+    kalshi_quotes: dict[str, dict[str, float]] = field(default_factory=dict)
 
 
 @dataclass
@@ -747,9 +748,76 @@ class LiveWebDataSource:
             return suffix[:3], suffix[3:]
         return None
 
+    @staticmethod
+    def _kalshi_quote(market: dict[str, Any]) -> dict[str, float] | None:
+        def _to_prob(cents_key: str, dollars_key: str) -> float | None:
+            d_val = market.get(dollars_key)
+            if d_val not in (None, ""):
+                try:
+                    p = float(d_val)
+                    return round(p, 4) if 0.0 <= p <= 1.0 else None
+                except (TypeError, ValueError):
+                    pass
+            c_val = market.get(cents_key)
+            if c_val not in (None, ""):
+                try:
+                    p = float(c_val) / 100.0
+                    return round(p, 4) if 0.0 <= p <= 1.0 else None
+                except (TypeError, ValueError):
+                    pass
+            return None
+
+        bid_p = _to_prob("yes_bid", "yes_bid_dollars")
+        ask_p = _to_prob("yes_ask", "yes_ask_dollars")
+        if bid_p is None or ask_p is None or ask_p < bid_p or ask_p <= 0.0:
+            return None
+        mid_p = round((bid_p + ask_p) / 2.0, 4)
+        return {
+            "yes_bid": bid_p,
+            "yes_ask": ask_p,
+            "mid": mid_p,
+            "spread": round(ask_p - bid_p, 4),
+        }
+
+    def _fetch_espn_spreads_map(self, date_cst: str) -> dict[str, float]:
+        """Best-effort fetch of absolute point spreads from ESPN public NBA scoreboard."""
+        compact = date_cst.replace("-", "")
+        url = f"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates={compact}"
+        try:
+            payload = json.loads(_http_get_bytes(url, DEFAULT_NBA_HEADERS, retries=1, timeout=6.0).decode("utf-8"))
+        except Exception:
+            return {}
+        spreads: dict[str, float] = {}
+        for ev in payload.get("events", []):
+            comps = ev.get("competitions") or []
+            if not comps:
+                continue
+            comp = comps[0]
+            odds_list = comp.get("odds") or []
+            if not odds_list:
+                continue
+            sp_val = odds_list[0].get("spread")
+            if sp_val is None:
+                continue
+            try:
+                sp_abs = round(abs(float(sp_val)), 1)
+            except (TypeError, ValueError):
+                continue
+            competitors = comp.get("competitors") or []
+            home = next((c for c in competitors if c.get("homeAway") == "home"), None)
+            away = next((c for c in competitors if c.get("homeAway") == "away"), None)
+            if not home or not away:
+                continue
+            ha = self._norm_espn_abbr(home.get("team", {}).get("abbreviation", ""))
+            aa = self._norm_espn_abbr(away.get("team", {}).get("abbreviation", ""))
+            if aa and ha:
+                spreads[f"{aa} @ {ha}"] = sp_abs
+        return spreads
+
     def fetch_consensus_totals(self, date_cst: str) -> dict[str, ConsensusLine]:
-        """Fetch read-only Kalshi KXNBATOTAL & KXNBAGAME markets with liquidity filtering."""
+        """Fetch read-only Kalshi KXNBATOTAL & KXNBAGAME markets with liquidity filtering and bid/ask quotes."""
         date_token = self._date_to_kalshi_token(date_cst)
+        espn_spreads = self._fetch_espn_spreads_map(date_cst)
         try:
             total_markets = self._fetch_kalshi_series_markets("KXNBATOTAL", date_token)
             game_markets = self._fetch_kalshi_series_markets("KXNBAGAME", date_token)
@@ -757,8 +825,8 @@ class LiveWebDataSource:
             print(f"[warn] Kalshi 公开行情抓取失败，已优雅降级跳过（不阻塞赛程/赛果）: {exc}")
             return {}
 
-        # Group total strikes by matchup: (strike, prob, spread)
-        totals_by_matchup: dict[str, list[tuple[float, float | None, float | None]]] = {}
+        # Group total strikes by matchup: (strike, prob, spread, quote_dict)
+        totals_by_matchup: dict[str, list[tuple[float, float | None, float | None, dict[str, float] | None]]] = {}
         for m in total_markets:
             pair = self._parse_kalshi_matchup(str(m.get("event_ticker", "")), date_token)
             if not pair:
@@ -769,7 +837,8 @@ class LiveWebDataSource:
             matchup = f"{pair[0]} @ {pair[1]}"
             prob = self._kalshi_implied_prob(m)
             spread = self._kalshi_market_spread(m)
-            totals_by_matchup.setdefault(matchup, []).append((float(strike), prob, spread))
+            quote = self._kalshi_quote(m)
+            totals_by_matchup.setdefault(matchup, []).append((float(strike), prob, spread, quote))
 
         # Group moneyline probs by matchup
         ml_by_matchup: dict[str, dict[str, float]] = {}
@@ -791,26 +860,32 @@ class LiveWebDataSource:
         all_matchups = set(totals_by_matchup.keys()) | set(ml_by_matchup.keys())
         for matchup in sorted(all_matchups):
             strikes = totals_by_matchup.get(matchup, [])
-            priced_strikes = [(s, p, sp) for s, p, sp in strikes if p is not None]
+            priced_strikes = [(s, p, sp, q) for s, p, sp, q in strikes if p is not None]
             # Prefer tight, non-degenerate quotes (spread <= 0.08 and 0.05 <= prob <= 0.95)
             liquid_strikes = [
-                (s, p)
-                for s, p, sp in priced_strikes
+                (s, p, q)
+                for s, p, sp, q in priced_strikes
                 if (sp is None or sp <= 0.08) and (0.05 <= p <= 0.95)
             ]
-            active_strikes = liquid_strikes if liquid_strikes else [(s, p) for s, p, _ in priced_strikes]
+            active_strikes = liquid_strikes if liquid_strikes else [(s, p, q) for s, p, _, q in priced_strikes]
 
             consensus_total: float | None = None
             shadow_total_pick = ""
             total_prob: float | None = None
             strike_map: dict[float, float] = {}
+            quote_map: dict[str, dict[str, float]] = {}
 
             if active_strikes:
-                best_strike, best_prob = min(active_strikes, key=lambda sp: abs(sp[1] - 0.5))
+                best_strike, best_prob, _ = min(active_strikes, key=lambda sp: abs(sp[1] - 0.5))
                 consensus_total = best_strike
                 total_prob = best_prob
                 shadow_total_pick = "OVER" if best_prob >= 0.5 else "UNDER"
-                strike_map = {float(s): round(float(p), 4) for s, p in sorted(active_strikes)}
+                strike_map = {float(s): round(float(p), 4) for s, p, _ in sorted(active_strikes, key=lambda x: x[0])}
+                quote_map = {
+                    str(float(s)): q
+                    for s, _, q in sorted(active_strikes, key=lambda x: x[0])
+                    if q is not None
+                }
 
             ml_probs = ml_by_matchup.get(matchup, {})
             shadow_ml_pick = ""
@@ -833,6 +908,8 @@ class LiveWebDataSource:
                 source_url=f"{self.KALSHI_MARKETS_URL}?series_ticker=KXNBATOTAL",
                 kalshi_strikes=strike_map,
                 odds_source="Kalshi",
+                close_spread_abs=espn_spreads.get(matchup),
+                kalshi_quotes=quote_map,
             )
         return lines
 
@@ -1056,6 +1133,7 @@ def run_morning_slate(
             is_b2b = detect_b2b(conn, date_cst, game.matchup)
             odds_source = ""
             kalshi_strikes_json = ""
+            kalshi_quotes_json = ""
             if line is not None:
                 odds_source = default_source if isinstance(source, LocalSampleDataSource) else (line.odds_source or "Kalshi")
                 if line.kalshi_strikes:
@@ -1063,6 +1141,8 @@ def run_morning_slate(
                         {str(k): v for k, v in sorted(line.kalshi_strikes.items())},
                         ensure_ascii=False,
                     )
+                if line.kalshi_quotes:
+                    kalshi_quotes_json = json.dumps(line.kalshi_quotes, ensure_ascii=False, sort_keys=True)
                 consensus: float | None = line.consensus_total
                 if consensus is not None:
                     low, high = compute_range(consensus, half_width=half_width)
@@ -1090,7 +1170,7 @@ def run_morning_slate(
                 existing = conn.execute(
                     """
                     SELECT consensus_total, range_low, range_high, shadow_total, shadow_ml,
-                           source_url, notes, odds_source, kalshi_strikes_json
+                           source_url, notes, odds_source, kalshi_strikes_json, kalshi_quotes_json
                     FROM games
                     WHERE date = ? AND matchup = ?
                     """,
@@ -1111,6 +1191,7 @@ def run_morning_slate(
                     source_url = str(existing["source_url"] or game.source_url)
                     odds_source = str(existing["odds_source"] or "")
                     kalshi_strikes_json = str(existing["kalshi_strikes_json"] or "")
+                    kalshi_quotes_json = str(existing["kalshi_quotes_json"] or "")
                     old_notes = str(existing["notes"] or "")
                     kalshi_tail = old_notes[old_notes.index("Kalshi"):].strip() if "Kalshi" in old_notes else ""
                     note_str = " | ".join(p for p in [inj.notes, kalshi_tail] if p)
@@ -1141,6 +1222,7 @@ def run_morning_slate(
                         "is_b2b": is_b2b,
                         "odds_source": odds_source,
                         "kalshi_strikes_json": kalshi_strikes_json,
+                        "kalshi_quotes_json": kalshi_quotes_json,
                         "close_spread_abs": line.close_spread_abs if line is not None else None,
                         **pred,
                     },
