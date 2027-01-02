@@ -808,8 +808,8 @@ class LiveWebDataSource:
             away = next((c for c in competitors if c.get("homeAway") == "away"), None)
             if not home or not away:
                 continue
-            ha = self._norm_espn_abbr(home.get("team", {}).get("abbreviation", ""))
-            aa = self._norm_espn_abbr(away.get("team", {}).get("abbreviation", ""))
+            ha = self._normalize_espn_abbr(home.get("team", {}).get("abbreviation", ""))
+            aa = self._normalize_espn_abbr(away.get("team", {}).get("abbreviation", ""))
             if aa and ha:
                 spreads[f"{aa} @ {ha}"] = sp_abs
         return spreads
