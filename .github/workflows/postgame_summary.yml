@@ -2,9 +2,9 @@ name: NBA P-014 Post-Game Summary & PNG
 
 on:
   schedule:
-    # Poll every 15 mins during late-night NBA finish window:
-    # UTC 05:00-08:45 = ~23:00-02:45 CST (winter) / 00:00-03:45 CDT (summer)
-    - cron: '*/15 5-8 * * *'
+    # Poll every 30 mins during late-night NBA finish window:
+    # UTC 05:00-07:30 = ~23:00-01:30 CST (winter) / 00:00-02:30 CDT (summer)
+    - cron: '*/30 5-7 * * *'
   workflow_dispatch:
     inputs:
       date:
