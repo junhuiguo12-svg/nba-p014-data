@@ -79,12 +79,21 @@ jobs:
         run: |
           python3 -m scripts.daily morning --date "${{ steps.dates.outputs.today }}" --no-push
 
+      - name: Settle yesterday's NCAA games & generate today's NCAA slate
+        if: steps.dates.outputs.skip != 'true'
+        continue-on-error: true
+        run: |
+          python3 -m scripts.ncaam_readiness settle --date "${{ steps.dates.outputs.yesterday }}" || true
+          python3 -m scripts.ncaam_totals "${{ steps.dates.outputs.today }}"
+
       - name: Sync reports to repo root for Raw URLs
         if: steps.dates.outputs.skip != 'true'
         run: |
           cp -f reports/prob_predictions.json prob_predictions.json
           cp -f reports/nba_p014_report.html nba_p014_report.html
           cp -f reports/nba_p014_dashboard.png nba_p014_dashboard.png
+          if [ -f reports/ncaam_totals_latest.json ]; then cp -f reports/ncaam_totals_latest.json ncaam_totals_latest.json; fi
+          if [ -f reports/ncaam_dashboard.png ]; then cp -f reports/ncaam_dashboard.png ncaam_dashboard.png; fi
 
       - name: Commit and push updated data & reports
         if: steps.dates.outputs.skip != 'true'
@@ -92,11 +101,12 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add prob_predictions.json nba_p014_report.html nba_p014_dashboard.png \
-                  data/nba_p014.db data/nba_p014_export.csv data/nba_real_games.csv data/html_versions.json
+                  data/nba_p014.db data/nba_p014_export.csv data/nba_real_games.csv data/html_versions.json \
+                  ncaam_totals_latest.json ncaam_dashboard.png data/ncaam_totals.db
           if git diff --cached --quiet; then
             echo "No changes to commit."
             exit 0
           fi
-          git commit -m "chore: daily NBA P-014 update ${{ steps.dates.outputs.today }} (CST)"
+          git commit -m "chore: daily NBA P-014 & NCAA update ${{ steps.dates.outputs.today }} (CST)"
           git pull --rebase origin main
           git push origin main
