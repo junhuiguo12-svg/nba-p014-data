@@ -2,8 +2,10 @@ name: NBA P-014 Daily Pipeline
 
 on:
   schedule:
-    # UTC 13:30 = 07:30 CST (America/Chicago winter) / 08:30 CDT (summer)
-    - cron: '30 13 * * *'
+    # Off-peak UTC 13:37 = 07:37 CST (winter) / 08:37 CDT (summer)
+    - cron: '37 13 * * *'
+    # Backup check UTC 14:17 = 08:17 CST: only runs if today's morning slate hasn't updated yet
+    - cron: '17 14 * * *'
   workflow_dispatch:
     inputs:
       date:
@@ -32,18 +34,7 @@ jobs:
         with:
           ref: main
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Compute CST dates
+      - name: Compute CST dates & skip backup if already done
         id: dates
         run: |
           if [ -n "${{ github.event.inputs.date }}" ]; then
@@ -54,23 +45,49 @@ jobs:
           YESTERDAY=$(TZ=America/Chicago date -d "$TODAY - 1 day" +%Y-%m-%d)
           echo "today=$TODAY" >> "$GITHUB_OUTPUT"
           echo "yesterday=$YESTERDAY" >> "$GITHUB_OUTPUT"
-          echo "Target dates -> settle: $YESTERDAY | morning: $TODAY"
+          SKIP="false"
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ github.event.schedule }}" = "17 14 * * *" ] && [ -f prob_predictions.json ]; then
+            DONE=$(python3 -c "import json; d=json.load(open('prob_predictions.json')); print('yes' if str(d.get('date',''))=='$TODAY' and len(d.get('games',[]))>0 else 'no')" 2>/dev/null || echo "no")
+            if [ "$DONE" = "yes" ]; then
+              SKIP="true"
+              echo "Backup check: $TODAY already generated; skipping."
+            fi
+          fi
+          echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
+          echo "Target dates -> settle: $YESTERDAY | morning: $TODAY | skip: $SKIP"
+
+      - name: Set up Python 3.12
+        if: steps.dates.outputs.skip != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        if: steps.dates.outputs.skip != 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
 
       - name: Settle yesterday's games
+        if: steps.dates.outputs.skip != 'true'
         run: |
           python3 -m scripts.daily settle --date "${{ steps.dates.outputs.yesterday }}" --no-push
 
       - name: Generate today's morning slate and reports
+        if: steps.dates.outputs.skip != 'true'
         run: |
           python3 -m scripts.daily morning --date "${{ steps.dates.outputs.today }}" --no-push
 
       - name: Sync reports to repo root for Raw URLs
+        if: steps.dates.outputs.skip != 'true'
         run: |
           cp -f reports/prob_predictions.json prob_predictions.json
           cp -f reports/nba_p014_report.html nba_p014_report.html
           cp -f reports/nba_p014_dashboard.png nba_p014_dashboard.png
 
       - name: Commit and push updated data & reports
+        if: steps.dates.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
