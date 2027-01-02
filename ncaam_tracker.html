@@ -200,10 +200,22 @@
       const makeOpt = g => {
         const tm = (g.tipoff_cst || "").replace(`${stateData.date_cst} `, "").replace(" CST", "");
         if (!g.matched) {
-          return `<option value="${g.key}">${tm} | ${g.display_matchup}${g.kalshi_main_line ? " · K " + g.kalshi_main_line.toFixed(1) : ""} · 无Torvik</option>`;
+          return `<option value="${g.key}" style="color:#64748b;">⬜ ${tm} | ${g.display_matchup} · 无Torvik</option>`;
         }
         const pct = g.ou_prob_stat !== null ? `${(g.ou_prob_stat * 100).toFixed(0)}%` : "";
-        return `<option value="${g.key}">${tm} | ${g.display_matchup} · K ${g.ou_line.toFixed(1)} · ${g.ou_lean} ${pct}</option>`;
+        let marker = "⚪";
+        let arrow = "─";
+        let optStyle = "color:#475569; background:#f8fafc;";
+        if (g.ou_lean === "OVER") {
+          marker = "🟢";
+          arrow = "▲";
+          optStyle = "color:#15803d; background:#f0fdf4; font-weight:600;";
+        } else if (g.ou_lean === "UNDER") {
+          marker = "🟠";
+          arrow = "▼";
+          optStyle = "color:#c2410c; background:#fff7ed; font-weight:600;";
+        }
+        return `<option value="${g.key}" style="${optStyle}">${marker} ${tm} | ${g.display_matchup} · ${arrow} ${g.ou_lean} ${pct}</option>`;
       };
 
       let html = "";
